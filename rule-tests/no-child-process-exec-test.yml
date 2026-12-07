@@ -1,0 +1,13 @@
+id: no-child-process-exec
+valid:
+  - 'spawnSync("git", ["status"], { shell: false });'
+  - 'const m = re.exec(text);'
+  - 'runCommand(["git", "rev-parse", "HEAD"], { cwd });'
+invalid:
+  - 'import { exec } from "node:child_process";'
+  - 'import { execSync } from "child_process";'
+  - 'execSync("git status");'
+  - 'exec("rm -rf /");'
+  - 'cp.execSync(cmd);'
+  - 'spawnSync("git", ["status"], { shell: true });'
+  - 'spawn("sh", ["-c", cmd], { shell: "/bin/sh" });'

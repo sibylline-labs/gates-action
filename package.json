@@ -1,0 +1,79 @@
+{
+  "name": "@sibylline-labs/gates-action",
+  "version": "2.0.0",
+  "description": "Zero-SaaS composable CI gates engine, declarative policy evaluator, and launch-readiness check pack.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sibylline-labs/gates-action.git"
+  },
+  "homepage": "https://github.com/sibylline-labs/gates-action#readme",
+  "bugs": {
+    "url": "https://github.com/sibylline-labs/gates-action/issues"
+  },
+  "keywords": [
+    "github-actions",
+    "ci-gates",
+    "attestation",
+    "check-packs",
+    "launch-readiness",
+    "policy",
+    "mandate"
+  ],
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "gates": "dist/gates.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/gates-lib.mjs"
+    },
+    "./core": {
+      "types": "./src/core/index.ts",
+      "default": "./dist/gates-core.mjs"
+    }
+  },
+  "files": [
+    "dist/gates.mjs",
+    "dist/gates-lib.mjs",
+    "dist/gates-core.mjs",
+    "src",
+    "action.yml",
+    "scripts/install-eris.sh",
+    "scripts/run-action.sh",
+    "docs",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build:action": "bun build bin/gates.ts --target=node --outfile=dist/gates.mjs",
+    "build:lib": "bun build src/index.ts --target=node --outfile=dist/gates-lib.mjs && bun build src/core/index.ts --target=browser --outfile=dist/gates-core.mjs",
+    "build": "bun run build:action && bun run build:lib",
+    "typecheck": "bunx tsc --noEmit",
+    "lint:ast-grep": "ast-grep scan && ast-grep test --skip-snapshot-tests",
+    "lint:shell": "shellcheck -S warning scripts/*.sh",
+    "lint:hygiene": "bun scripts/check-hygiene.ts",
+    "lint:scrub": "bun scripts/scrub-check.ts --history",
+    "test:bun": "bun test ./tests",
+    "test:node": "node --test tests/node-smoke.test.mjs",
+    "test": "bun run build && bun run test:bun && bun run test:node",
+    "ci": "bun run build && bun run typecheck && bun run lint:ast-grep && bun run lint:shell && bun run lint:hygiene && bun run lint:scrub && bun run test:bun && bun run test:node"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "bun-types": "1.4.4",
+    "typescript": "5.8.3"
+  }
+}

@@ -1,0 +1,50 @@
+# Ban shell-interpolated child_process.exec/execSync and `{ shell: true | "..." }`
+# across src/. All subprocess invocations must use argv-only spawnSync/spawn
+# through src/runner/exec.ts (explicit shell checks invoke ["bash", "-euo", "pipefail", "-c", script]).
+id: no-child-process-exec
+language: typescript
+severity: error
+message: >-
+  Never import/call child_process exec/execSync or pass a truthy `shell` option to
+  spawn/spawnSync in src/. Use argv-only runCommand() from src/runner/exec.ts instead.
+note: docs/ARCHITECTURE.md
+files:
+  - src/**/*.ts
+rule:
+  any:
+    - kind: import_specifier
+      has:
+        field: name
+        regex: ^(exec|execSync)$
+      inside:
+        stopBy: end
+        kind: import_statement
+        has:
+          field: source
+          regex: child_process
+    - pattern: exec($$$)
+    - pattern: execSync($$$)
+    - pattern: $OBJ.execSync($$$)
+    - kind: pair
+      all:
+        - has:
+            field: key
+            regex: ^shell$
+        - has:
+            field: value
+            any:
+              - kind: "true"
+              - kind: string
+              - kind: template_string
+      inside:
+        kind: object
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              any:
+                - regex: ^(spawn|spawnSync)$
+                - pattern: $CP.spawn
+                - pattern: $CP.spawnSync

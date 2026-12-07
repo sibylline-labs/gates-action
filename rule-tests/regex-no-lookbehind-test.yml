@@ -1,0 +1,9 @@
+id: regex-no-lookbehind
+valid:
+  - 'const re = /\bsk-[A-Za-z0-9_-]{20,120}/g;'
+  - 'const re2 = new RegExp("(?!marker)value", "gi");'
+invalid:
+  - 'const bad = /(?<=token=)\S+/g;'
+  - 'const bad2 = /(?<!\w)sk-[a-z0-9]+/g;'
+  - 'const bad3 = new RegExp("(?<=secret=)\\S+", "g");'
+  - 'const bad4 = RegExp("(?<!-)foo");'

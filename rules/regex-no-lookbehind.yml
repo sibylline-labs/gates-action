@@ -1,0 +1,40 @@
+# Ban regex lookbehinds in redaction and leak-scanning modules so patterns stay
+# linear and compile to native code in Bun and V8.
+id: regex-no-lookbehind
+language: typescript
+severity: error
+message: >-
+  Regex lookbehinds (?<= / (?<! are banned in redaction and leak-scanning modules
+  to avoid interpreter fallback and pathological backtracking.
+note: docs/ARCHITECTURE.md
+files:
+  - src/core/redact.ts
+  - src/packs/launch-readiness/internal-leak.ts
+rule:
+  any:
+    - kind: regex_pattern
+      regex: \(\?<[=!]
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: ^RegExp$
+        - has:
+            field: arguments
+            has:
+              any:
+                - kind: string
+                - kind: template_string
+              regex: \(\?<[=!]
+    - kind: new_expression
+      all:
+        - has:
+            field: constructor
+            regex: ^RegExp$
+        - has:
+            field: arguments
+            has:
+              any:
+                - kind: string
+                - kind: template_string
+              regex: \(\?<[=!]

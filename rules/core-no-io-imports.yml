@@ -1,0 +1,38 @@
+# Plane 1 (src/core/) must stay pure, runtime-agnostic, and free of filesystem,
+# subprocess, OS, or higher-plane (runner/packs/cli) imports.
+id: core-no-io-imports
+language: typescript
+severity: error
+message: >-
+  src/core/ modules must be pure and never import Node built-ins or higher planes
+  (src/runner/, src/packs/, src/cli/).
+note: docs/dev/LAYOUT.md
+files:
+  - src/core/**/*.ts
+utils:
+  specifier:
+    any:
+      - inside:
+          any:
+            - kind: import_statement
+            - kind: export_statement
+            - kind: import_require_clause
+          field: source
+      - inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            field: arguments
+            has:
+              field: function
+              any:
+                - kind: import
+                - kind: identifier
+                  regex: ^require$
+rule:
+  any:
+    - kind: string
+    - kind: template_string
+  all:
+    - matches: specifier
+    - regex: ^["'`](node:|(assert|buffer|child_process|cluster|crypto|dgram|dns|events|fs|http|http2|https|module|net|os|path|perf_hooks|process|querystring|readline|stream|timers|tls|tty|url|util|v8|vm|worker_threads|zlib)(/[^"'`]*)?["'`]|(\.\./)+(runner|packs|cli)(/[^"'`]*)?["'`])
