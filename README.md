@@ -1,27 +1,97 @@
 # gates-action
 
-Composite GitHub Action that runs the Gates required check on a pull request. It
-installs [eris](https://github.com/sibylline-labs/eris) and runs `eris gate ci`.
+Zero-SaaS **Composable Gates v2** engine, CLI (`gates eval`), and GitHub Action — plus full backwards compatibility for v1 (`eris gate ci`).
 
-## What it does
+Drop in a check pack (`launch-readiness@1`) or a declarative policy (`gates.yaml`) in any repository with **zero external account, zero API token, and zero runtime install**.
 
-The action adds one required check, `gates`. What the check enforces is driven by your
-organisation's Gates CI settings, not by the workflow:
+## Three Orthogonal Primitives
 
-- how untracked pull requests are handled;
-- the bot allowlist;
-- the profile check;
-- surface unlocks, read from `.claude/surfaces.yml` in your repository.
+1. **Attestation (`gate-attestation@2`)** — deterministic, content-addressed (`evidence_sha`, `attestation_sha`) JSON record over secret-redacted evidence, with lossless compatibility for `gate-receipt@v3`.
+2. **Check Packs (`check-pack@1`)** — portable, declarative check bundles supporting `shell`, `ast-grep`, `http-probe`, and `mandate-verify` checks. Ships with the flagship `launch-readiness@1` pack built in.
+3. **Declarative Policy (`gates-policy@2` / `gates.yaml`)** — maps `when: { paths, labels, surface, branches, always }` rules to required packs, checks, or cryptographic Mandate scopes (`mandate:<scope>`).
 
-The action runs two steps:
+## Quickstart (Zero-SaaS v2)
 
-1. **Install eris.** It downloads the eris binary for the runner from a GitHub release,
-   checks its SHA-256 against the release's `SHA256SUMS`, and only then makes it
-   executable. A missing or mismatched checksum fails the step.
-2. **Run `eris gate ci`.** It reads the pull request event (`$GITHUB_EVENT_PATH`) and the
-   registry file, and exits non-zero when the check fails.
+### GitHub Action
 
-## Usage
+```yaml
+name: launch-readiness
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: sibylline-labs/gates-action@v2
+        with:
+          pack: launch-readiness@1
+```
+
+Or drive checks from a repository `gates.yaml`:
+
+```yaml
+      - uses: sibylline-labs/gates-action@v2
+        with:
+          policy: gates.yaml
+```
+
+No `token` or external account is required in v2 mode. The action runs directly on the runner's Node.js runtime (`>= 20`) from the bundled `dist/gates.mjs`, writes a Markdown summary table to `$GITHUB_STEP_SUMMARY`, and outputs `verdict`, `attestations-path`, and `attestations-sha`.
+
+### Standalone CLI
+
+```bash
+# Run the built-in launch-readiness@1 pack locally
+gates eval --pack launch-readiness@1
+
+# Evaluate a gates.yaml policy and emit deterministic gate-attestation@2 JSON
+gates eval --policy gates.yaml --format json --out attestations.json
+
+# Verify content-addressed digests on a recorded attestation bundle
+gates verify-attestation attestations.json
+
+# List built-in check packs
+gates packs
+```
+
+## Flagship Pack: `launch-readiness@1`
+
+Codifies four empirical public-launch checks into drop-in automation:
+
+| Check | What it verifies |
+| --- | --- |
+| `launch-readiness/public-cli-parity` | Parses fenced shell CLI invocations in `README.md` and `docs/**/*.md` against the built binary's `--help` and subcommand usage tree; fails on undocumented or missing verbs/flags. |
+| `launch-readiness/clean-room-install` | Packs an `npm pack` tarball, verifies declared `bin` files exist inside the archive, installs into an isolated empty directory under a stripped environment (`--ignore-scripts`), and executes smoke commands verbatim. |
+| `launch-readiness/zero-internal-leak` | Fails closed on non-standard issue-tracker keys, internal domains, private paths, configurable forbidden terms, and secret literals across tracked files, paths, and commit messages. |
+| `launch-readiness/zero-flag-onboarding` | Optional unflagged HTTP smoke probe verifying HTTP 200 onboarding with zero manual feature flags (`--onboarding-url` or `gates.yaml` config). |
+
+## Declarative Policy (`gates.yaml`)
+
+```yaml
+schema: gates-policy@2
+packs:
+  - launch-readiness@1
+config:
+  launch-readiness/zero-flag-onboarding:
+    url: https://app.example.com/onboarding
+rules:
+  - id: release-readiness
+    when:
+      paths: ["src/**", "bin/**", "README.md", "package.json"]
+    require:
+      - launch-readiness@1
+```
+
+## Hosted Gates v1 Compatibility (`eris gate ci`)
+
+Existing v1 workflows continue working with zero changes. When `token` is provided without `pack` or `policy`, the action installs [eris](https://github.com/sibylline-labs/eris) (verifying `SHA256SUMS`) and executes `eris gate ci`:
 
 ```yaml
 name: gates
@@ -45,45 +115,51 @@ jobs:
           token: ${{ secrets.GATES_TOKEN }}
 ```
 
-- **`fetch-depth: 0` is required.** The check diffs the pull request against its
-  merge-base, and a shallow clone does not contain it.
-- Keep the job named `gates`: the job name is the check name that branch protection or a
-  ruleset requires.
-- The trigger types re-run the check when a pull request is opened, pushed to, reopened,
-  edited (for example a title change) or moved out of draft.
+## Inputs & Outputs
 
-`eris gates init` scaffolds this workflow.
-
-## Inputs
+### v2 Inputs (Zero-SaaS)
 
 | Input | Required | Default | Description |
 | --- | --- | --- | --- |
-| `token` | yes | | A Gates service token with the `gates:read` scope. |
+| `pack` | no | `""` | Built-in pack (e.g. `launch-readiness@1`) or local `check-pack@1` path (comma-separated). |
+| `policy` | no | `""` | Path to a `gates-policy@2` file (e.g. `gates.yaml`). |
+| `mode` | no | `auto` | Execution mode: `auto`, `v2`, or `v1`. |
+| `working-directory` | no | `.` | Directory to evaluate in v2 mode. |
+| `attestations-out` | no | `""` | Path to write the canonical `gate-attestation@2` JSON bundle. |
+| `onboarding-url` | no | `""` | Optional URL for `launch-readiness/zero-flag-onboarding`. |
+| `mandate-proof` | no | `""` | Optional path to a `mandate-proof@1` or `MandateStamp` JSON file. |
+| `waiver-proof` | no | `""` | Optional path to a verified Mandate proof waiving a failed check. |
+| `base-ref` | no | `""` | Optional git base ref for policy path-rule diff matching. |
+| `labels` | no | `""` | Comma-separated PR labels for policy matching. |
+| `surface` | no | `""` | Comma-separated surface tags for policy matching. |
+
+### v2 Outputs
+
+| Output | Description |
+| --- | --- |
+| `verdict` | Overall verdict (`pass` or `fail`). |
+| `attestations-path` | File path of the emitted `gate-attestation@2` bundle. |
+| `attestations-sha` | Content-addressed SHA-256 of the canonical attestation bundle. |
+
+### v1 Inputs (Hosted `eris gate ci`)
+
+| Input | Required | Default | Description |
+| --- | --- | --- | --- |
+| `token` | v1 only | `""` | Gates service token with `gates:read` scope (passed via `ERIS_YAKS_TOKEN` env). |
 | `api-url` | no | `https://api.sibylline.group` | Base URL of the Gates API. |
-| `eris-version` | no | empty (latest release) | eris release tag to install. |
-| `eris-repository` | no | `sibylline-labs/eris` | GitHub repository whose releases carry the eris binary. |
-| `eris-token` | no | `${{ github.token }}` | Token used to read the releases of `eris-repository`. |
-| `registry` | no | `.claude/surfaces.yml` | Path to the surfaces registry, relative to the repository root. |
+| `eris-version` | no | `""` | `eris` release tag to install (empty installs latest). |
+| `eris-repository` | no | `sibylline-labs/eris` | GitHub repository carrying `eris` releases. |
+| `eris-token` | no | `${{ github.token }}` | Token used to read releases of `eris-repository`. |
+| `registry` | no | `.claude/surfaces.yml` | Path to the surfaces registry. |
 
-The action has no outputs.
+## Documentation
 
-## Token
+- [Documentation Index](docs/README.md)
+- [Architecture & Wire Schemas](docs/ARCHITECTURE.md)
+- [Check Packs & `launch-readiness@1`](docs/PACKS.md)
+- [Error Codes Reference](docs/ERRORS.md)
+- [Repository Layout](docs/dev/LAYOUT.md)
 
-Create the Gates service token with the `gates:read` scope and nothing else, and store it
-as the `GATES_TOKEN` secret. The check makes read-only requests to the Gates API, so it
-needs no other scope. The action hands the token to eris through the
-`ERIS_YAKS_TOKEN` environment variable, and the API URL through `ERIS_YAKS_URL`; it is
-never placed on a command line.
+## License and Security
 
-## Requirements
-
-- A Linux x64 or macOS arm64 runner. Other runners fail with an error that names them.
-- The GitHub CLI (`gh`), which GitHub-hosted runners include, and `sha256sum` or
-  `shasum`.
-- An eris release that includes the `gate ci` command. Pin one with `eris-version` if you
-  need a specific release.
-
-## License and security
-
-Apache License 2.0, see [LICENSE](LICENSE). Report vulnerabilities as described in
-[SECURITY.md](SECURITY.md).
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).

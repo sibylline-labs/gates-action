@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Run zero-SaaS Composable Gates v2 evaluation inside GitHub Actions using the
+# bundled Node ESM CLI (dist/gates.mjs). Zero external account or eris install required.
+set -euo pipefail
+
+: "${GITHUB_ACTION_PATH:?GITHUB_ACTION_PATH is not set}"
+
+gates_bin="$GITHUB_ACTION_PATH/dist/gates.mjs"
+if [ ! -f "$gates_bin" ]; then
+  echo "::error::bundled v2 engine missing at $gates_bin"
+  exit 1
+fi
+
+args=(eval --format github)
+
+if [ -n "${GATES_WORKDIR:-}" ]; then
+  args+=(--cwd "$GATES_WORKDIR")
+fi
+
+if [ -n "${GATES_PACK:-}" ]; then
+  IFS=',' read -r -a pack_items <<< "$GATES_PACK"
+  for item in "${pack_items[@]}"; do
+    trimmed="$(printf '%s' "$item" | xargs)"
+    if [ -n "$trimmed" ]; then
+      args+=(--pack "$trimmed")
+    fi
+  done
+fi
+
+if [ -n "${GATES_POLICY:-}" ]; then
+  args+=(--policy "$GATES_POLICY")
+fi
+
+if [ -n "${GATES_BASE_REF:-}" ]; then
+  args+=(--base "$GATES_BASE_REF")
+fi
+
+if [ -n "${GATES_LABELS:-}" ]; then
+  args+=(--label "$GATES_LABELS")
+fi
+
+if [ -n "${GATES_SURFACE:-}" ]; then
+  args+=(--surface "$GATES_SURFACE")
+fi
+
+if [ -n "${GATES_ONBOARDING_URL:-}" ]; then
+  args+=(--onboarding-url "$GATES_ONBOARDING_URL")
+fi
+
+if [ -n "${GATES_MANDATE_PROOF:-}" ]; then
+  args+=(--mandate-proof "$GATES_MANDATE_PROOF")
+fi
+
+if [ -n "${GATES_WAIVER_PROOF:-}" ]; then
+  args+=(--waiver-proof "$GATES_WAIVER_PROOF")
+fi
+
+out_path="${GATES_ATTESTATIONS_OUT:-}"
+if [ -z "$out_path" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+  out_path="$RUNNER_TEMP/gate-attestations.json"
+fi
+if [ -n "$out_path" ]; then
+  args+=(--out "$out_path")
+fi
+
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  args+=(--github-step-summary "$GITHUB_STEP_SUMMARY")
+fi
+
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  args+=(--github-output "$GITHUB_OUTPUT")
+fi
+
+node "$gates_bin" "${args[@]}"

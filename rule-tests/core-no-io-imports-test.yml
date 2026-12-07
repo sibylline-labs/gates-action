@@ -1,0 +1,14 @@
+id: core-no-io-imports
+valid:
+  - 'import { parseDocument } from "yaml";'
+  - 'import { canonicalJson } from "./canonical";'
+  - 'export * from "./attestation";'
+invalid:
+  - 'import { readFileSync } from "node:fs";'
+  - 'import { readFile } from "fs/promises";'
+  - 'import { spawnSync } from "node:child_process";'
+  - 'const fs = require("fs");'
+  - 'const mod = await import("node:os");'
+  - 'export * from "../runner/exec";'
+  - 'import { runCli } from "../cli/main";'
+  - 'import { getPack } from "../packs/index";'
