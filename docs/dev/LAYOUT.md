@@ -1,0 +1,58 @@
+# Repository Layout
+
+```text
+gates-action/
+├── action.yml                          # Backwards-compatible v1 (eris) + zero-SaaS v2 composite Action
+├── bin/
+│   └── gates.ts                        # CLI executable entrypoint
+├── dist/
+│   └── gates.mjs                       # Committed zero-install Node >= 20 bundle for GitHub Actions
+├── scripts/
+│   ├── install-eris.sh                 # v1 eris release installer with SHA256SUMS verification
+│   ├── resolve-mode.sh                 # Action mode resolver (auto | v1 | v2)
+│   ├── run-v2.sh                       # Action v2 executor invoking dist/gates.mjs
+│   ├── check-hygiene.ts                # Structural hygiene gate (LOC cap, plane layout, error docs parity)
+│   └── scrub-check.ts                  # Public-repo tree + history leak scanner
+├── rules/                              # ast-grep rules (severity: error)
+│   ├── core-no-io-imports.yml          # Bans Node built-ins & higher-plane imports in src/core/
+│   ├── no-child-process-exec.yml       # Bans exec/execSync and shell:true in src/
+│   └── regex-no-lookbehind.yml         # Bans regex lookbehinds in redactor and leak scanner
+├── rule-tests/                         # ast-grep rule unit tests
+├── src/
+│   ├── index.ts                        # Public library root barrel
+│   ├── core/                           # Plane 1: pure, runtime-agnostic contracts & crypto
+│   │   ├── attestation.ts              # gate-attestation@2 emitter, verifier & gate-receipt@v3 bridge
+│   │   ├── canonical.ts                # Deterministic canonical JSON & WebCrypto SHA-256
+│   │   ├── check-pack.ts               # check-pack@1 strict YAML/JSON parser & validator
+│   │   ├── errors.ts                   # Stable GatesError catalog (1:1 with docs/ERRORS.md)
+│   │   ├── glob.ts                     # Deterministic glob matcher with negation
+│   │   ├── mandate-crypto.ts           # Pure WebCrypto P-256 DER/JWS/WebAuthn primitives
+│   │   ├── mandate-scope.ts            # Mandate Spec v1 scope parser & narrowing lattice
+│   │   ├── mandate-verify.ts           # Tier 1 offline & Tier 2 MandateStamp verifier
+│   │   ├── policy.ts                   # gates-policy@2 parser & deterministic rule evaluator
+│   │   └── redact.ts                   # Linear-time idempotent multi-class secret redactor
+│   ├── packs/                          # Plane 2: built-in packs & pack loader
+│   │   ├── index.ts                    # Built-in pack registry & YAML/JSON file loader
+│   │   └── launch-readiness/           # Flagship launch-readiness@1 pack
+│   │       ├── clean-room.ts           # npm pack + stripped-env isolated install & smoke runner
+│   │       ├── cli-doc-parser.ts       # Fenced shell CLI invocation parser
+│   │       ├── cli-parity.ts           # Docs-vs---help CLI parity verifier
+│   │       ├── index.ts                # launch-readiness@1 definition & dispatch
+│   │       ├── internal-leak.ts        # Tracked files + commit history leak scanner
+│   │       ├── leak-rules.ts           # Default leak vocabularies & linear patterns
+│   │       ├── onboarding.ts           # Optional unflagged HTTP onboarding smoke probe
+│   │       └── package-discovery.ts    # Publishable package & workspace bin discovery
+│   ├── runner/                         # Plane 3: bounded subprocess & check executors
+│   │   ├── ast-grep-check.ts           # ast-grep scan --json=stream executor
+│   │   ├── evaluate.ts                 # Deterministic evaluateGates orchestrator
+│   │   ├── exec.ts                     # Bounded argv-only spawnSync, ANSI strip & git context
+│   │   ├── http-probe-check.ts         # HTTPS-by-default HTTP probe with cross-origin header strip
+│   │   ├── mandate-check.ts            # mandate-verify file/env loader & verifier bridge
+│   │   ├── shell-check.ts              # shell check executor
+│   │   └── types.ts                    # Shared check execution types
+│   └── cli/                            # Plane 4: thin CLI router & formatters
+│       ├── args.ts                     # Strict CLI argument parser
+│       ├── format.ts                   # Text, JSON, GitHub summary & annotation formatters
+│       └── main.ts                     # eval, packs, verify-attestation router
+└── tests/                              # Unit, pack, integration, and bare-Node smoke tests
+```

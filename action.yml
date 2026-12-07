@@ -1,35 +1,106 @@
 name: Gates
-description: Run the Gates required check on a pull request with eris gate ci.
+description: Run zero-SaaS Composable Gates v2 check packs & policies, or v1 eris gate ci.
 
 inputs:
+  # --- Zero-SaaS Composable Gates v2 inputs ---
+  pack:
+    description: Built-in check pack (e.g. launch-readiness@1) or local check-pack@1 file (comma-separated).
+    required: false
+    default: ""
+  policy:
+    description: Path to a gates-policy@2 file (e.g. gates.yaml).
+    required: false
+    default: ""
+  mode:
+    description: Execution mode (auto, v2, or v1). Defaults to v2 when pack/policy/gates.yaml is set, else v1.
+    required: false
+    default: auto
+  working-directory:
+    description: Repository directory to evaluate in v2 mode.
+    required: false
+    default: "."
+  attestations-out:
+    description: Optional file path to write the canonical gate-attestation@2 JSON bundle.
+    required: false
+    default: ""
+  onboarding-url:
+    description: Optional URL for the launch-readiness/zero-flag-onboarding HTTP smoke probe.
+    required: false
+    default: ""
+  mandate-proof:
+    description: Optional path to a mandate-proof@1 or MandateStamp JSON file for mandate-verify checks.
+    required: false
+    default: ""
+  waiver-proof:
+    description: Optional path to a Mandate proof waiving a failed check.
+    required: false
+    default: ""
+  base-ref:
+    description: Optional git base ref for policy path-rule diff matching.
+    required: false
+    default: ""
+  labels:
+    description: Optional comma-separated pull request labels for policy rule matching.
+    required: false
+    default: ""
+  surface:
+    description: Optional comma-separated surface tags for policy rule matching.
+    required: false
+    default: ""
+
+  # --- v1 Hosted Gates (eris gate ci) inputs — preserved for backwards compatibility ---
   token:
-    description: A Gates service token with the gates:read scope.
-    required: true
+    description: A Gates service token with the gates:read scope (required in v1 mode; unused in zero-SaaS v2 mode).
+    required: false
+    default: ""
   api-url:
-    description: Base URL of the Gates API.
+    description: Base URL of the Gates API (v1 mode).
     required: false
     default: https://api.sibylline.group
   eris-version:
-    description: eris release tag to install. Empty installs the latest release.
+    description: eris release tag to install in v1 mode. Empty installs the latest release.
     required: false
     default: ""
   eris-repository:
-    description: GitHub repository whose releases carry the eris binary.
+    description: GitHub repository whose releases carry the eris binary (v1 mode).
     required: false
     default: sibylline-labs/eris
   eris-token:
-    description: Token used to read the releases of eris-repository.
+    description: Token used to read the releases of eris-repository (v1 mode).
     required: false
     default: ${{ github.token }}
   registry:
-    description: Path to the surfaces registry, relative to the repository root.
+    description: Path to the surfaces registry, relative to the repository root (v1 mode).
     required: false
     default: .claude/surfaces.yml
+
+outputs:
+  verdict:
+    description: Overall evaluation verdict in v2 mode (pass or fail).
+    value: ${{ steps.eval-v2.outputs.verdict }}
+  attestations-path:
+    description: Path to the written gate-attestation@2 JSON bundle in v2 mode.
+    value: ${{ steps.eval-v2.outputs.attestations_path }}
+  attestations-sha:
+    description: Content-addressed SHA-256 digest of the gate-attestation@2 bundle in v2 mode.
+    value: ${{ steps.eval-v2.outputs.attestations_sha }}
 
 runs:
   using: composite
   steps:
+    - id: resolve
+      name: Resolve Gates mode
+      shell: bash
+      env:
+        GATES_MODE: ${{ inputs.mode }}
+        GATES_PACK: ${{ inputs.pack }}
+        GATES_POLICY: ${{ inputs.policy }}
+        GATES_WORKDIR: ${{ inputs.working-directory }}
+        ERIS_YAKS_TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/resolve-mode.sh"
+
     - name: Install eris
+      if: steps.resolve.outputs.mode == 'v1'
       shell: bash
       env:
         ERIS_VERSION: ${{ inputs.eris-version }}
@@ -37,10 +108,28 @@ runs:
         ERIS_TOKEN: ${{ inputs.eris-token }}
       run: bash "$GITHUB_ACTION_PATH/scripts/install-eris.sh"
 
-    - name: Run gates
+    - name: Run gates (v1)
+      if: steps.resolve.outputs.mode == 'v1'
       shell: bash
       env:
         ERIS_YAKS_TOKEN: ${{ inputs.token }}
         ERIS_YAKS_URL: ${{ inputs.api-url }}
         REGISTRY: ${{ inputs.registry }}
       run: '"$ERIS_BIN" gate ci --event "$GITHUB_EVENT_PATH" --registry "$REGISTRY"'
+
+    - id: eval-v2
+      name: Evaluate gates (v2)
+      if: steps.resolve.outputs.mode == 'v2'
+      shell: bash
+      env:
+        GATES_PACK: ${{ inputs.pack }}
+        GATES_POLICY: ${{ inputs.policy }}
+        GATES_WORKDIR: ${{ inputs.working-directory }}
+        GATES_ATTESTATIONS_OUT: ${{ inputs.attestations-out }}
+        GATES_ONBOARDING_URL: ${{ inputs.onboarding-url }}
+        GATES_MANDATE_PROOF: ${{ inputs.mandate-proof }}
+        GATES_WAIVER_PROOF: ${{ inputs.waiver-proof }}
+        GATES_BASE_REF: ${{ inputs.base-ref }}
+        GATES_LABELS: ${{ inputs.labels }}
+        GATES_SURFACE: ${{ inputs.surface }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/run-v2.sh"

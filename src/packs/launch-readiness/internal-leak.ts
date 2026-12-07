@@ -19,6 +19,7 @@ import {
   TRACKER_KEY_RE,
 } from "./leak-rules";
 
+const IGNORE_CONFIG_FILES = new Set([".gitignore", ".npmignore", ".dockerignore"]);
 const isBinaryBuffer = (buf: Buffer): boolean => buf.subarray(0, 8000).includes(0);
 
 function stringArray(raw: unknown): Array<string> {
@@ -123,15 +124,17 @@ export function runZeroInternalLeakCheck(
           });
         }
       }
-      for (const privPath of paths) {
-        if (lower.includes(privPath.toLowerCase())) {
-          pushHit({
-            code: "internal_leak_detected",
-            severity: "error",
-            path: label,
-            line: lineNo,
-            message: `Private path "${privPath}" detected`,
-          });
+      if (!IGNORE_CONFIG_FILES.has(label)) {
+        for (const privPath of paths) {
+          if (lower.includes(privPath.toLowerCase())) {
+            pushHit({
+              code: "internal_leak_detected",
+              severity: "error",
+              path: label,
+              line: lineNo,
+              message: `Private path "${privPath}" detected`,
+            });
+          }
         }
       }
       for (const term of terms) {

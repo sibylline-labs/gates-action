@@ -1,0 +1,103 @@
+# Error Codes Reference
+
+Every error or refusal emitted by `gates` carries a stable snake-case code declared in `src/core/errors.ts`. Raw secret material is always scrubbed before printing.
+
+### `invalid_arguments`
+**Cause:** Unknown command, unknown flag, missing required option value, or neither `--pack` nor `--policy` (nor local `gates.yaml`) supplied.
+**Fix:** Run `gates --help` or `gates eval --help` and supply valid flags.
+
+### `policy_not_found`
+**Cause:** The file passed to `--policy` does not exist.
+**Fix:** Verify the relative path to `gates.yaml` or create a `gates-policy@2` file.
+
+### `policy_too_large`
+**Cause:** The `gates-policy@2` YAML/JSON file exceeds the 256 KiB input bound.
+**Fix:** Split reusable checks into `check-pack@1` files and keep `gates.yaml` under 256 KiB.
+
+### `policy_invalid`
+**Cause:** The policy file failed strict YAML parsing (e.g. duplicate keys, syntax error) or violated the `gates-policy@2` schema.
+**Fix:** Ensure `schema: gates-policy@2`, unique keys, valid `when` predicates, and non-empty `rules`.
+
+### `pack_not_found`
+**Cause:** A referenced local `check-pack@1` file does not exist.
+**Fix:** Verify the file path in `gates.yaml` `packs:` or `--pack`.
+
+### `pack_too_large`
+**Cause:** A `check-pack@1` manifest exceeds the 256 KiB input bound.
+**Fix:** Reduce inline scripts or split checks across focused packs under 256 KiB.
+
+### `pack_invalid`
+**Cause:** A `check-pack@1` file failed strict YAML parsing or schema validation (invalid `pack` ref, duplicate check IDs, or invalid check kind fields).
+**Fix:** Ensure `schema: check-pack@1`, `pack: <name>@<major>`, unique `<pack>/<check>` IDs, and required fields per kind.
+
+### `unknown_pack`
+**Cause:** A policy rule or `--pack` argument named a pack that is neither built in nor found on disk.
+**Fix:** Run `gates packs` to list built-in packs, or supply a valid path to a local `check-pack@1` file.
+
+### `unknown_check`
+**Cause:** A policy rule referenced a check ID not provided by any loaded pack.
+**Fix:** Add the owning pack to `packs:` in `gates.yaml` or fix the check ID spelling.
+
+### `attestation_invalid`
+**Cause:** An attestation JSON document is missing required `gate-attestation@2` fields or carries an invalid schema or `subject_sha`.
+**Fix:** Regenerate the attestation using `gates eval --out <file>`.
+
+### `attestation_tampered`
+**Cause:** Recomputed `evidence_sha`, `attestation_sha`, or `bundle_sha` does not match the recorded digest.
+**Fix:** Do not hand-edit emitted attestations; re-run `gates eval` to produce a fresh content-addressed bundle.
+
+### `check_failed`
+**Cause:** A `shell` check exited non-zero or its executable could not be found.
+**Fix:** Inspect the check's diagnostics/stderr output, fix the failing command, and re-run `gates eval`.
+
+### `check_timeout`
+**Cause:** A check exceeded its configured `timeout_ms` budget and was terminated.
+**Fix:** Fix the hanging command or raise `timeout_ms` (up to 600000 ms) in the check definition.
+
+### `ast_grep_unavailable`
+**Cause:** An `ast-grep` check was requested, but the `ast-grep` binary is not installed on `PATH`.
+**Fix:** Install `ast-grep` on the machine or CI runner before invoking `gates eval`.
+
+### `http_url_invalid`
+**Cause:** An `http-probe` or onboarding probe URL was malformed or used insecure `http://` against a non-loopback host without `allow_insecure_http: true`.
+**Fix:** Use an `https://` URL (or loopback `http://127.0.0.1` / `http://localhost` for local testing).
+
+### `http_probe_failed`
+**Cause:** An `http-probe` request errored, returned an unexpected status code, missed `expect_body_contains`, matched `forbid_body_contains`, or failed `expect_json_fields`.
+**Fix:** Inspect the reported HTTP status and diagnostics and verify the target endpoint responds cleanly.
+
+### `mandate_proof_missing`
+**Cause:** A `mandate-verify` check or `mandate:<scope>` policy rule could not find a proof file or environment variable.
+**Fix:** Supply `--mandate-proof <file>` or configure `proof_path` / `proof_env`.
+
+### `mandate_verification_failed`
+**Cause:** Cryptographic verification of the `mandate-proof@1` bundle or `MandateStamp` failed (invalid signature, expired, widened delegation, wrong RP ID/origin, or required scope not covered).
+**Fix:** Obtain a fresh, unexpired Mandate proof whose leaf scopes cover the required scope and expected RP ID/origin.
+
+### `cli_binary_missing`
+**Cause:** `launch-readiness/public-cli-parity` could not find a declared `package.json` `bin` file on disk or `--help` failed to execute.
+**Fix:** Build the package before running `gates eval` (so `dist/` binaries exist), or configure `package_dir` / `command` in `gates.yaml`.
+
+### `cli_parity_failed`
+**Cause:** A fenced shell code block in `README.md` or `docs/**/*.md` invoked a CLI verb or flag absent from the built binary's `--help` and subcommand usage output.
+**Fix:** Either implement the missing verb/flag in the CLI or correct the documentation snippet so docs match shipped behavior.
+
+### `clean_room_failed`
+**Cause:** `launch-readiness/clean-room-install` failed during `npm pack`, archive bin verification, stripped-env `npm install --ignore-scripts`, or smoke command execution.
+**Fix:** Verify the package builds cleanly, includes all `bin` and runtime files in `package.json` `files`, and runs with zero ambient environment variables.
+
+### `internal_leak_detected`
+**Cause:** `launch-readiness/zero-internal-leak` found a forbidden issue-tracker key, internal domain, private path, forbidden term, or secret literal in tracked files, paths, or commit messages.
+**Fix:** Remove the leaked reference or secret, rewrite unpublished commits if needed, or explicitly allowlist legitimate public prefixes in `gates.yaml`.
+
+### `onboarding_url_missing`
+**Cause:** `launch-readiness/zero-flag-onboarding` was marked `required: true` but no `url` or `--onboarding-url` was supplied.
+**Fix:** Configure `url` under `config.launch-readiness/zero-flag-onboarding` in `gates.yaml` or pass `--onboarding-url`.
+
+### `onboarding_probe_failed`
+**Cause:** The unflagged onboarding HTTP smoke probe returned an error status or contained a flag-lockout marker.
+**Fix:** Ensure a fresh external organization receives HTTP 200 onboarding with zero manual feature flags.
+
+### `v1_token_missing`
+**Cause:** Hosted v1 mode was selected without setting the `token` input.
+**Fix:** Pass `token: ${{ secrets.GATES_TOKEN }}` for hosted v1 mode, or set `pack:` / `policy:` for zero-SaaS v2 mode.

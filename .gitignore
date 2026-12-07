@@ -5,3 +5,5 @@
 data/scratch/
 node_modules/
 dist/lib/
+dist/gates-lib.mjs
+dist/gates-core.mjs

@@ -1,0 +1,56 @@
+# Architecture & Wire Schemas
+
+Composable Gates v2 separates CI enforcement into three orthogonal, zero-SaaS primitives that run identically on a developer laptop or inside GitHub Actions (`Node >= 20` or `Bun`).
+
+## 1. `gate-attestation@2`
+
+Every executed check emits a deterministic, content-addressed JSON record:
+
+```json
+{
+  "schema": "gate-attestation@2",
+  "subject_sha": "69af4dddb953a4e8bebcbaead6fa68ef1a8d2363",
+  "check_id": "launch-readiness/public-cli-parity",
+  "pack": "launch-readiness@1",
+  "verdict": "pass",
+  "evidence_sha": "<sha256-hex of canonicalJson(evidence)>",
+  "attestation_sha": "<sha256-hex of canonicalJson(core fields)>",
+  "actor": "github-actions[bot]",
+  "evidence": {
+    "kind": "check-output",
+    "summary": "Verified 4 documented CLI invocation(s) across 1 doc file(s)"
+  }
+}
+```
+
+### Invariants
+
+- **Deterministic canonical JSON**: keys are recursively sorted in UTF-16 code-point order with no whitespace (`src/core/canonical.ts`). Non-deterministic timestamps or wall-clock timings are omitted from hashed fields so repeated runs over identical inputs yield identical digests.
+- **Redact before hash**: `redactDeep()` scrubs PEM blocks, JWTs, cloud/provider keys, Mandate/bearer handles, Authorization headers, connection strings, URL query secrets, and sensitive object-key values before computing `evidence_sha` and `attestation_sha`.
+- **Self-verifiable**: `gates verify-attestation <file>` recomputes `evidence_sha`, `attestation_sha`, and `bundle_sha` offline and exits non-zero on any mismatch.
+- **Lossless `gate-receipt@v3` bridge**: `fromGateReceiptV3()` and `toLegacyVerdict()` map legacy `PASS|AMENDED|BLOCKING|SKIPPED` receipts and `MandateStamp` fields into `gate-attestation@2` without data loss.
+
+## 2. `check-pack@1`
+
+A declarative YAML or JSON manifest defining reusable atomic checks:
+
+- `shell`: executes argv array (`command: [...]`, `shell: false`) or explicit `run:` via `bash -euo pipefail -c` with bounded timeout and output cap (256 KiB).
+- `ast-grep`: runs `ast-grep scan --json=stream` with `config`, `rule`, or `inline_rules` and surfaces structured diagnostics.
+- `http-probe`: performs HTTPS-by-default HTTP checks (loopback allowed for local testing), manual redirect handling that strips credentials on cross-origin redirects, 1 MiB response cap, status/body/forbidden-marker assertions.
+- `mandate-verify`: pure WebCrypto verification of Mandate Spec v1 Tier 1 offline proofs (`mandate-proof@1` WebAuthn ES256 + monotonic delegation chains) and Tier 2 `MandateStamp` ES256 JWKS attestations.
+
+## 3. `gates-policy@2` (`gates.yaml`)
+
+Maps repository context (`changedFiles`, `labels`, `surfaces`, `branch`) to required packs, individual checks, or Mandate scopes:
+
+- Predicates inside `when` combine via logical **AND** (`paths`, `labels`, `surface`, `branches`); values inside an array combine via logical **OR** (with `!negation` support in globs).
+- Matched rules union their requirements, deduplicate by `check_id`, record sorted `rule_ids`, and execute checks in lexicographical `check_id` order.
+- Unknown packs, unknown check IDs, duplicate YAML keys, or oversized manifests (> 256 KiB) fail closed.
+- Failed checks can only transition to `waived` when a cryptographically verified Mandate proof covering `mandate:gate:skip?gate=<check_id>` or `mandate:gate:waive_evidence?requirement=<check_id>` is supplied via `--waiver-proof`.
+
+## 4. v1 & v2 Coexistence in `action.yml`
+
+`scripts/resolve-mode.sh` selects mode cleanly from env-passed action inputs (zero `${{ inputs.* }}` shell interpolation):
+
+- `v2` mode runs when `mode: v2`, or `pack` / `policy` is set, or `token` is empty and `gates.yaml` exists. It executes `node "$GITHUB_ACTION_PATH/dist/gates.mjs" eval` directly with zero `eris` install and zero network calls.
+- `v1` mode preserves the exact `scripts/install-eris.sh` + `eris gate ci` pipeline for existing callers passing `token`, failing closed if `token` is empty.
