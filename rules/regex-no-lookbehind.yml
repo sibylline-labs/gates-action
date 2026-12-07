@@ -10,6 +10,7 @@ note: docs/ARCHITECTURE.md
 files:
   - src/core/redact.ts
   - src/packs/launch-readiness/internal-leak.ts
+  - src/packs/launch-readiness/leak-rules.ts
 rule:
   any:
     - kind: regex_pattern

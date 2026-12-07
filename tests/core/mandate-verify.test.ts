@@ -179,11 +179,17 @@ describe("core/mandate-verify", () => {
   test("verifies sibling mandate golden vectors when present", async () => {
     const candidates = [
       process.env.MANDATE_VECTORS_DIR,
+      resolve(process.cwd(), "../../../../mandate/vectors"),
       resolve(process.cwd(), "../../../mandate/vectors"),
       resolve(process.cwd(), "../mandate/vectors"),
     ].filter((p): p is string => typeof p === "string");
     const vecDir = candidates.find((d) => existsSync(resolve(d, "offline-v1.json")));
-    if (vecDir === undefined) return;
+    if (vecDir === undefined) {
+      if (process.env.REQUIRE_REAL_REPOS === "1") {
+        throw new Error("REQUIRE_REAL_REPOS=1 set, but mandate/vectors not found");
+      }
+      return;
+    }
 
     const offline = JSON.parse(readFileSync(resolve(vecDir, "offline-v1.json"), "utf8")) as {
       cases: Array<{ id: string; proof: unknown; options: Record<string, unknown>; expect: { ok: boolean } }>;

@@ -1,5 +1,6 @@
 /**
  * Mandate Spec v1 scope parsing and monotonic narrowing containment check.
+ * Supports both `mandate:<domain>:<action>` and regional `sr:<region>:mandate:<domain>:<action>` schemes.
  */
 
 const TPM_VERSIONS: Readonly<Record<number, ReadonlyArray<string>>> = {
@@ -15,6 +16,12 @@ export const DIRECT_ROOT_ONLY_VERBS = new Set([
   "secret:read",
 ]);
 
+const INT_PARAMS = new Set(["max_bytes", "max_amount"]);
+const REF_PARAMS = new Set(["work_ref", "ref", "path", "target", "repo", "resource", "cwd"]);
+const SET_PARAMS = new Set(["methods", "skill"]);
+const SCHEME_PREFIX_RE = /^(?:mandate:|sr:[a-z0-9-]+:mandate:)/;
+const NON_NEG_INT_RE = /^(?:0|[1-9][0-9]{0,15})$/;
+
 export interface ParsedMandateScope {
   readonly verb: string;
   readonly roleVersion: number | null;
@@ -22,10 +29,13 @@ export interface ParsedMandateScope {
 }
 
 export function parseMandateScope(raw: unknown): ParsedMandateScope | null {
-  if (typeof raw !== "string" || !raw.startsWith("mandate:")) return null;
-  const qIdx = raw.indexOf("?");
-  const head = qIdx === -1 ? raw.slice("mandate:".length) : raw.slice("mandate:".length, qIdx);
-  const query = qIdx === -1 ? "" : raw.slice(qIdx + 1);
+  if (typeof raw !== "string") return null;
+  const schemeMatch = SCHEME_PREFIX_RE.exec(raw);
+  if (schemeMatch === null) return null;
+  const body = raw.slice(schemeMatch[0].length);
+  const qIdx = body.indexOf("?");
+  const head = qIdx === -1 ? body : body.slice(0, qIdx);
+  const query = qIdx === -1 ? "" : body.slice(qIdx + 1);
   const colon = head.indexOf(":");
   if (colon <= 0 || colon === head.length - 1) return null;
   const domain = head.slice(0, colon);
@@ -53,6 +63,13 @@ function refContains(parentRef: string | undefined, childRef: string | undefined
   return childRef === parentRef || childRef.startsWith(`${parentRef}/`) || childRef.startsWith(`${parentRef}#`);
 }
 
+function intervalContains(parent: string, child: string): boolean {
+  const [ps, pe] = parent.split("/");
+  const [cs, ce] = child.split("/");
+  if (!ps || !pe || !cs || !ce) return false;
+  return cs >= ps && ce <= pe;
+}
+
 export function mandateScopeCovers(parentRaw: string, childRaw: string): boolean {
   const parent = parseMandateScope(parentRaw);
   const child = parseMandateScope(childRaw);
@@ -70,14 +87,18 @@ export function mandateScopeCovers(parentRaw: string, childRaw: string): boolean
   for (const [k, pv] of parent.params) {
     const cv = child.params.get(k);
     if (cv === undefined) return false;
-    if (k === "work_ref" || k === "ref" || k === "path" || k === "target" || k === "repo") {
+    if (REF_PARAMS.has(k)) {
       if (!refContains(pv, cv)) return false;
+    } else if (INT_PARAMS.has(k)) {
+      if (!NON_NEG_INT_RE.test(pv) || !NON_NEG_INT_RE.test(cv) || Number(cv) > Number(pv)) return false;
+    } else if (k === "window") {
+      if (!intervalContains(pv, cv)) return false;
     } else if (k === "ops") {
       const levels = ["read", "write"];
       if (levels.indexOf(cv) === -1 || levels.indexOf(pv) === -1 || levels.indexOf(cv) > levels.indexOf(pv)) {
         return false;
       }
-    } else if (k === "methods" || k === "skill") {
+    } else if (SET_PARAMS.has(k)) {
       const allowed = new Set(pv.split(","));
       if (!cv.split(",").every((x) => allowed.has(x))) return false;
     } else if (cv !== pv) {

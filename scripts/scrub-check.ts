@@ -14,7 +14,12 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 const SELF = "scripts/scrub-check.ts";
-const PATTERN_FILES = new Set([SELF, "src/packs/launch-readiness/internal-leak.ts", "src/core/redact.ts"]);
+const PATTERN_FILES = new Set([
+  SELF,
+  "src/packs/launch-readiness/internal-leak.ts",
+  "src/packs/launch-readiness/leak-rules.ts",
+  "src/core/redact.ts",
+]);
 const CONTACT_FILES = new Set(["README.md", "CONTRIBUTING.md", "SECURITY.md", "CLAUDE.md"]);
 const LICENCE_FILES = new Set(["LICENSE", "NOTICE"]);
 const PUBLIC_HOSTS = new Set(["api.sibylline.group", "docs.sibylline.group"]);
