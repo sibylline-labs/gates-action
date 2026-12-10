@@ -57,4 +57,38 @@ describe("packs/launch-readiness/zero-internal-leak", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // admits: algorithmic: verifies RFC 8628 OAuth device user_code fixtures, calendar months, and NFR compound IDs do not false-positive while explicit forbidden_prefixes still fail closed.
+  test("exempts file-scoped RFC 8628 user_code fixtures, calendar dates, and NFR compound IDs unless explicitly forbidden", () => {
+    const dir = initTempGitRepo();
+    try {
+      const deviceCode = ["CLOUD", "-1234"].join("");
+      const dateStr = ["2026-", "NOV", "-11"].join("");
+      const nfrA = ["NFR-", "AUTHZ", "-1"].join("");
+      const nfrB = ["NFR-", "TENANT", "-2"].join("");
+      writeFileSync(
+        join(dir, "device-auth.test.ts"),
+        [
+          `const res = { user_code: "${deviceCode}", verification_uri_complete: "https://example.com/device?code=${deviceCode}" };`,
+          `expect(err).toContain("${deviceCode}");`,
+          `// Release note ${dateStr} enforcing ${nfrA} and ${nfrB}`,
+        ].join("\n"),
+      );
+      spawnSync("git", ["add", "device-auth.test.ts"], { cwd: dir });
+      spawnSync("git", ["commit", "-q", "-m", "test: device auth fixture"], { cwd: dir });
+
+      const ctx = {
+        cwd: dir,
+        subjectSha: "69af4dddb953a4e8bebcbaead6fa68ef1a8d2363",
+        actor: "test",
+        changedFiles: [],
+        env: process.env,
+      };
+      expect(runZeroInternalLeakCheck({}, ctx).verdict).toBe("pass");
+      // Explicit forbidden_prefixes overrides device-code exemption
+      expect(runZeroInternalLeakCheck({ forbidden_prefixes: ["CLOUD"] }, ctx).verdict).toBe("fail");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

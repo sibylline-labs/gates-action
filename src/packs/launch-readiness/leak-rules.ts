@@ -4,13 +4,15 @@
  */
 
 export const STANDARD_PREFIXES: ReadonlySet<string> = new Set([
-  "ABC", "AES", "ANSI", "API", "ASCII", "CD", "CI", "CLI", "CRLF", "CVE", "CWE",
-  "DB", "DER", "DNS", "ECDSA", "EIP", "EOF", "ERC", "ES", "EXAMPLE", "FS",
-  "HTML", "HTTP", "ID", "IO", "IP", "IPC", "ISO", "JSON", "JWK", "JWS", "JWT",
-  "MIT", "NPM", "OIDC", "OK", "OS", "OSS", "POSIX", "PR", "RFC", "RPC", "RSA",
-  "SDK", "SHA", "SQL", "SSL", "TCP", "TLS", "TTY", "UDP", "UI", "ULID", "URI",
+  "ABC", "AES", "ANSI", "API", "APR", "ASCII", "AUG", "CD", "CI", "CLI", "CRLF", "CVE", "CWE",
+  "DB", "DEC", "DER", "DNS", "ECDSA", "EIP", "EOF", "ERC", "ES", "EXAMPLE", "FEB", "FS",
+  "HTML", "HTTP", "ID", "IO", "IP", "IPC", "ISO", "JAN", "JSON", "JUL", "JUN", "JWK", "JWS", "JWT",
+  "MAR", "MAY", "MIT", "NFR", "NOV", "NPM", "OCT", "OIDC", "OK", "OS", "OSS", "POSIX", "PR", "RFC", "RPC", "RSA",
+  "SDK", "SEP", "SHA", "SQL", "SSL", "TCP", "TLS", "TTY", "UDP", "UI", "ULID", "URI",
   "URL", "UTF", "UUID", "UX", "VM", "YAML",
 ]);
+
+export const DEVICE_USER_CODE_RE = /(?:user_code["']?\s*[:=]\s*["']|[?&]code=)([A-Z]{2,6}-\d+)\b/g;
 
 export const DEFAULT_SKIP_PATHS: ReadonlySet<string> = new Set([
   "bun.lock",
