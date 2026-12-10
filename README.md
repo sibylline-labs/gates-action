@@ -57,6 +57,9 @@ gates eval --policy gates.yaml --format json --out attestations.json
 # Evaluate stored gate-receipt requirements offline from a local JSON file or directory
 gates eval --policy gates.yaml --issue ABC-123 --receipts .gates/receipts.json
 
+# Emit a Markdown summary + linear:extension v1 (riskScore + onBehalfOf) PR comment
+gates eval --pack launch-readiness@1 --format pr-comment --agent opencode --model gemini-4-neon
+
 # Verify content-addressed digests on a recorded attestation bundle
 gates verify-attestation attestations.json
 
@@ -129,6 +132,9 @@ jobs:
 | `mode` | no | `auto` | Execution mode: `auto`, `v2`, or `v1`. |
 | `working-directory` | no | `.` | Directory to evaluate in v2 mode. |
 | `attestations-out` | no | `""` | Path to write the canonical `gate-attestation@2` JSON bundle. |
+| `pr-comment-out` | no | `""` | Path to write a Markdown summary + `linear:extension` v1 PR comment file. |
+| `agent` | no | `""` | Agent ID (`claude`, `codex`, `linear`, `pi`, `opencode`, or custom) for `linear:extension` `onBehalfOf` attribution. |
+| `model` | no | `""` | Optional model identifier (`<= 200` chars) for `linear:extension` `onBehalfOf` attribution (requires `agent`). |
 | `onboarding-url` | no | `""` | Optional URL for `launch-readiness/zero-flag-onboarding`. |
 | `mandate-proof` | no | `""` | Optional path to a `mandate-proof@1` or `MandateStamp` JSON file. |
 | `waiver-proof` | no | `""` | Optional path to a verified Mandate proof waiving a failed check. |
@@ -145,6 +151,7 @@ jobs:
 | `verdict` | Overall verdict (`pass` or `fail`). |
 | `attestations-path` | File path of the emitted `gate-attestation@2` bundle. |
 | `attestations-sha` | Content-addressed SHA-256 of the canonical attestation bundle. |
+| `pr-comment-path` | File path of the emitted Markdown + `linear:extension` v1 PR comment. |
 
 ### Hosted Inputs (v1 `eris gate ci` & v2 Hosted Receipt Store)
 

@@ -73,6 +73,18 @@ if [ -n "$out_path" ]; then
   args+=(--out "$out_path")
 fi
 
+if [ -n "${GATES_PR_COMMENT_OUT:-}" ]; then
+  args+=(--pr-comment "$GATES_PR_COMMENT_OUT")
+fi
+
+if [ -n "${GATES_AGENT:-}" ]; then
+  args+=(--agent "$GATES_AGENT" --linear-extension)
+fi
+
+if [ -n "${GATES_MODEL:-}" ]; then
+  args+=(--model "$GATES_MODEL")
+fi
+
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   args+=(--github-step-summary "$GITHUB_STEP_SUMMARY")
 fi

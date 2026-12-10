@@ -37,6 +37,7 @@ export const GATES_ERROR_CODES = [
   "receipt_missing",
   "receipt_tampered",
   "receipt_verdict_failed",
+  "linear_extension_invalid",
   "v1_token_missing",
 ] as const;
 

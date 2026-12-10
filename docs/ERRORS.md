@@ -122,6 +122,10 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 **Cause:** The latest stored receipt for the required `(issue, gate)` did not satisfy policy: verdict was `BLOCKING`, `SKIPPED` when `allow_skipped: false`, `SKIPPED` without an authorization grant or server-stamped mandate, or missing an explicit human grant when `require_human_grant: true`.
 **Fix:** Resolve the blocking finding and record a new `PASS` receipt, or supply an authorized skip/human grant matching the policy rule.
 
+### `linear_extension_invalid`
+**Cause:** A `linear:extension` v1 payload or CLI `--agent`/`--model` value failed strict schema validation (unknown field, `version` other than `1`, empty `plugins`, `riskScore.level` outside integers `1..4`, non-40-hex `sha`, more than 8 `explanations` or `areas`, multi-line or `> 60`-char area `name`, or empty/`> 200`-char `explanation`, `agent`, or `model`).
+**Fix:** Remove unknown fields and ensure risk levels (`1..4`), 40-hex commit `sha`, single-line `<= 60`-char area names, `<= 8` list items, and `<= 200`-char explanations/model strings conform to the `linear:extension` v1 schema.
+
 ### `v1_token_missing`
 **Cause:** Hosted v1 mode was selected without setting the `token` input.
 **Fix:** Pass `token: ${{ secrets.GATES_TOKEN }}` for hosted v1 mode, or set `pack:` / `policy:` for zero-SaaS v2 mode.

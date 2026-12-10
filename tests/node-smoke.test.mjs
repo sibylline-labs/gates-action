@@ -106,6 +106,38 @@ test("bundled dist/gates.mjs runs natively on Node >= 20", () => {
     const receiptBundle = JSON.parse(receiptEval.stdout);
     assert.equal(receiptBundle.verdict, "pass");
     assert.equal(receiptBundle.attestations[0].check_id, "receipt/understand-scope");
+
+    // Verify linear:extension v1 PR comment emission natively on Node >= 20
+    const prCommentRes = spawnSync(
+      process.execPath,
+      [
+        "dist/gates.mjs",
+        "eval",
+        "--cwd",
+        dir,
+        "--policy",
+        "gates.yaml",
+        "--issue",
+        "ABC-20",
+        "--receipts",
+        "receipts.json",
+        "--format",
+        "pr-comment",
+        "--agent",
+        "opencode",
+        "--model",
+        "gemini-4-neon",
+      ],
+      { cwd: process.cwd(), encoding: "utf8" },
+    );
+    assert.equal(prCommentRes.status, 0, prCommentRes.stderr || prCommentRes.stdout);
+    assert.match(prCommentRes.stdout, /## Composable Gates v2 — PASS/);
+    const extMatch = /<!-- linear:extension (\{[^\n]*\}) -->/.exec(prCommentRes.stdout);
+    assert.ok(extMatch, "expected linear:extension HTML comment block");
+    const extJson = JSON.parse(extMatch[1]);
+    assert.equal(extJson.version, 1);
+    assert.equal(extJson.plugins[0].agent, "opencode");
+    assert.equal(extJson.plugins[1].plugin, "riskScore");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
