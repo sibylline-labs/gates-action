@@ -7326,6 +7326,219 @@ async function verifyAttestationIntegrity(raw) {
   return { ok: true, attestation_sha: computedAttestationSha, evidence_sha: computedEvidenceSha };
 }
 
+// src/core/linear-extension.ts
+var LINEAR_EXTENSION_VERSION = 1;
+var MAX_AREAS = 8;
+var MAX_EXPLANATIONS = 8;
+var MAX_PLUGINS = 8;
+var MAX_AREA_NAME_LEN = 60;
+var MAX_EXPLANATION_LEN = 200;
+var MAX_AGENT_OR_MODEL_LEN = 200;
+var COMMIT_SHA40_RE = /^[0-9a-f]{40}$/;
+var ENVELOPE_KEYS = new Set(["version", "visible", "plugins"]);
+var ON_BEHALF_OF_KEYS = new Set(["plugin", "agent", "model"]);
+var RISK_SCORE_KEYS = new Set(["plugin", "level", "sha", "override", "explanations", "areas"]);
+var RISK_AREA_KEYS = new Set(["name", "level", "explanation"]);
+var IMPACT_ORDER = { U0: 0, U1: 1, U2: 2, U3: 3 };
+function isRecord2(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function invalid(msg) {
+  throw new GatesError("linear_extension_invalid", msg);
+}
+function assertAllowedKeys(obj, allowed, context) {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key))
+      invalid(`Unknown field "${key}" in ${context}`);
+  }
+}
+function parseRiskLevel(v, field) {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 4)
+    invalid(`${field} must be an integer from 1 to 4`);
+  return v;
+}
+function parseTrimmedString(v, field, maxLen, singleLine) {
+  if (typeof v !== "string")
+    invalid(`${field} must be a string`);
+  if (singleLine && /[\r\n]/.test(v))
+    invalid(`${field} must be a single line`);
+  const trimmed = v.trim();
+  if (trimmed.length === 0)
+    invalid(`${field} must be non-empty when trimmed`);
+  if (trimmed.length > maxLen)
+    invalid(`${field} exceeds ${maxLen} characters (${trimmed.length})`);
+  return trimmed;
+}
+function validateRiskArea(raw, index) {
+  const ctx = `riskScore.areas[${index}]`;
+  if (!isRecord2(raw))
+    invalid(`${ctx} must be an object`);
+  assertAllowedKeys(raw, RISK_AREA_KEYS, ctx);
+  const name = parseTrimmedString(raw.name, `${ctx}.name`, MAX_AREA_NAME_LEN, true);
+  const level = parseRiskLevel(raw.level, `${ctx}.level`);
+  const explanation = raw.explanation !== undefined ? parseTrimmedString(raw.explanation, `${ctx}.explanation`, MAX_EXPLANATION_LEN, false) : undefined;
+  return { name, level, ...explanation !== undefined ? { explanation } : {} };
+}
+function validatePlugin(raw, index) {
+  const ctx = `plugins[${index}]`;
+  if (!isRecord2(raw))
+    invalid(`${ctx} must be an object`);
+  if (raw.plugin === "onBehalfOf") {
+    assertAllowedKeys(raw, ON_BEHALF_OF_KEYS, `${ctx} (onBehalfOf)`);
+    const agent = parseTrimmedString(raw.agent, `${ctx}.agent`, MAX_AGENT_OR_MODEL_LEN, true);
+    const model = raw.model !== undefined ? parseTrimmedString(raw.model, `${ctx}.model`, MAX_AGENT_OR_MODEL_LEN, true) : undefined;
+    return { plugin: "onBehalfOf", agent, ...model !== undefined ? { model } : {} };
+  }
+  if (raw.plugin === "riskScore") {
+    assertAllowedKeys(raw, RISK_SCORE_KEYS, `${ctx} (riskScore)`);
+    const level = parseRiskLevel(raw.level, `${ctx}.level`);
+    if (raw.sha !== undefined && (typeof raw.sha !== "string" || !COMMIT_SHA40_RE.test(raw.sha))) {
+      invalid(`${ctx}.sha must be a 40-character lowercase hexadecimal SHA`);
+    }
+    if (raw.override !== undefined && typeof raw.override !== "boolean")
+      invalid(`${ctx}.override must be a boolean`);
+    let explanations;
+    if (raw.explanations !== undefined) {
+      if (!Array.isArray(raw.explanations) || raw.explanations.length > MAX_EXPLANATIONS) {
+        invalid(`${ctx}.explanations must be an array of at most ${MAX_EXPLANATIONS} strings`);
+      }
+      explanations = raw.explanations.map((s, j) => parseTrimmedString(s, `${ctx}.explanations[${j}]`, MAX_EXPLANATION_LEN, false));
+    }
+    let areas;
+    if (raw.areas !== undefined) {
+      if (!Array.isArray(raw.areas) || raw.areas.length > MAX_AREAS) {
+        invalid(`${ctx}.areas must be an array of at most ${MAX_AREAS} objects`);
+      }
+      areas = raw.areas.map((area, j) => validateRiskArea(area, j));
+    }
+    return {
+      plugin: "riskScore",
+      level,
+      ...raw.sha !== undefined ? { sha: raw.sha } : {},
+      ...raw.override !== undefined ? { override: raw.override } : {},
+      ...explanations !== undefined ? { explanations } : {},
+      ...areas !== undefined ? { areas } : {}
+    };
+  }
+  invalid(`Unsupported linear:extension plugin "${String(raw.plugin)}"`);
+}
+function validateLinearExtension(raw) {
+  if (!isRecord2(raw))
+    invalid("linear:extension payload must be an object");
+  assertAllowedKeys(raw, ENVELOPE_KEYS, "linear:extension");
+  if (raw.version !== LINEAR_EXTENSION_VERSION)
+    invalid(`linear:extension version must be ${LINEAR_EXTENSION_VERSION}`);
+  if (raw.visible !== undefined && typeof raw.visible !== "boolean")
+    invalid("linear:extension visible must be a boolean");
+  if (!Array.isArray(raw.plugins) || raw.plugins.length === 0 || raw.plugins.length > MAX_PLUGINS) {
+    invalid(`linear:extension plugins must contain 1..${MAX_PLUGINS} entries`);
+  }
+  return {
+    version: LINEAR_EXTENSION_VERSION,
+    ...raw.visible !== undefined ? { visible: raw.visible } : {},
+    plugins: raw.plugins.map((p, i) => validatePlugin(p, i))
+  };
+}
+function formatLinearExtension(input) {
+  const validated = validateLinearExtension(input);
+  const escapedJson = JSON.stringify(validated).replace(/--(!?)>/g, "--$1\\u003e");
+  return `<!-- linear:extension ${escapedJson} -->`;
+}
+function boundLine(raw, maxLen) {
+  const clean = redact(raw).text.replace(/\s+/g, " ").trim() || "No summary provided";
+  return clean.length <= maxLen ? clean : `${clean.slice(0, maxLen - 3).trimEnd()}...`;
+}
+function checkRiskLevel(att) {
+  const isMandate = att.evidence.kind === "mandate-verify" || att.check_id.startsWith("mandate/") || att.pack.startsWith("policy-mandate@");
+  if (att.verdict === "fail")
+    return isMandate || att.legacy_receipt?.user_impact === "U3" ? 4 : 3;
+  if (att.verdict === "waived")
+    return 2;
+  const imp = att.legacy_receipt?.user_impact;
+  return att.mandate_proof !== undefined || imp === "U2" || imp === "U3" ? 2 : 1;
+}
+function attestationsToRiskScore(input, options) {
+  const bundle = Array.isArray(input) ? undefined : input;
+  const attestations = bundle ? bundle.attestations : input;
+  const failed = attestations.filter((a) => a.verdict === "fail");
+  const waived = attestations.filter((a) => a.verdict === "waived");
+  const passed = attestations.filter((a) => a.verdict === "pass");
+  const mandateVerified = attestations.filter((a) => a.mandate_proof !== undefined);
+  const verdict = options?.verdict ?? (bundle ? bundle.verdict : failed.length > 0 ? "fail" : "pass");
+  let effectiveImpact = options?.userImpact;
+  if (effectiveImpact === undefined) {
+    for (const att of attestations) {
+      const imp = att.legacy_receipt?.user_impact;
+      if (imp !== undefined && (effectiveImpact === undefined || IMPACT_ORDER[imp] > IMPACT_ORDER[effectiveImpact]))
+        effectiveImpact = imp;
+    }
+  }
+  let sha = options?.sha;
+  if (sha === undefined) {
+    const firstSha = attestations[0]?.subject_sha;
+    if (bundle !== undefined && COMMIT_SHA40_RE.test(bundle.subject_sha))
+      sha = bundle.subject_sha;
+    else if (firstSha !== undefined && COMMIT_SHA40_RE.test(firstSha) && attestations.every((a) => a.subject_sha === firstSha))
+      sha = firstSha;
+  }
+  let level = 1;
+  if (verdict === "fail" || failed.length > 0) {
+    level = failed.length >= 2 || failed.some((a) => checkRiskLevel(a) === 4) || effectiveImpact === "U3" ? 4 : 3;
+  } else if (effectiveImpact === "U3")
+    level = 3;
+  else if (effectiveImpact === "U2" || waived.length > 0 || mandateVerified.length > 0)
+    level = 2;
+  const ranked = attestations.map((att) => ({ att, level: checkRiskLevel(att), order: att.verdict === "fail" ? 0 : att.verdict === "waived" ? 1 : 2 })).sort((a, b) => b.level - a.level || a.order - b.order || a.att.check_id.localeCompare(b.att.check_id));
+  const toArea = (entry) => {
+    const rawDetail = entry.att.verdict === "waived" && entry.att.waiver_reason !== undefined ? `Waived (${entry.att.waiver_reason}): ${entry.att.evidence.summary}` : entry.att.mandate_proof !== undefined ? `Mandate verified (${entry.att.mandate_proof.scope}): ${entry.att.evidence.summary}` : entry.att.evidence.summary;
+    return {
+      name: boundLine(entry.att.check_id, MAX_AREA_NAME_LEN),
+      level: entry.level,
+      explanation: boundLine(rawDetail, MAX_EXPLANATION_LEN)
+    };
+  };
+  let areas;
+  if (ranked.length > 0 && ranked.length <= MAX_AREAS) {
+    areas = ranked.map(toArea);
+  } else if (ranked.length > MAX_AREAS) {
+    const head = ranked.slice(0, MAX_AREAS - 1).map(toArea);
+    const rest = ranked.slice(MAX_AREAS - 1);
+    const maxRest = rest.reduce((acc, r) => r.level > acc ? r.level : acc, 1);
+    const counts = [
+      rest.some((r) => r.att.verdict === "fail") ? `${rest.filter((r) => r.att.verdict === "fail").length} failed` : "",
+      rest.some((r) => r.att.verdict === "waived") ? `${rest.filter((r) => r.att.verdict === "waived").length} waived` : "",
+      rest.some((r) => r.att.verdict === "pass") ? `${rest.filter((r) => r.att.verdict === "pass").length} passed` : ""
+    ].filter(Boolean);
+    areas = [...head, { name: `+${rest.length} additional checks`, level: maxRest, explanation: boundLine(`Remaining checks: ${counts.join(", ")}`, MAX_EXPLANATION_LEN) }];
+  }
+  const explanations = [];
+  if (attestations.length === 0) {
+    explanations.push(`Gates ${verdict === "pass" ? "passed" : "failed"} (0 checks evaluated)`);
+  } else {
+    const parts = [`${passed.length} passed`, ...waived.length > 0 ? [`${waived.length} waived`] : [], ...failed.length > 0 ? [`${failed.length} failed`] : []];
+    const suffix = effectiveImpact !== undefined ? ` (impact ${effectiveImpact})` : "";
+    explanations.push(boundLine(`Gates ${verdict === "pass" && failed.length === 0 ? "passed" : "failed"}: ${parts.join(", ")}${suffix}`, MAX_EXPLANATION_LEN));
+  }
+  if (mandateVerified.length > 0)
+    explanations.push(boundLine(`Mandate proof verified on ${mandateVerified.length} check(s)`, MAX_EXPLANATION_LEN));
+  if (waived.length > 0)
+    explanations.push(boundLine(`Waived: ${waived.map((w) => w.check_id).join(", ")}`, MAX_EXPLANATION_LEN));
+  for (const item of ranked) {
+    if (item.att.verdict !== "fail" || explanations.length >= MAX_EXPLANATIONS)
+      break;
+    explanations.push(boundLine(`Failed ${item.att.check_id}: ${item.att.evidence.summary}`, MAX_EXPLANATION_LEN));
+  }
+  const candidate = {
+    plugin: "riskScore",
+    level,
+    ...sha !== undefined ? { sha } : {},
+    ...options?.override !== undefined ? { override: options.override } : {},
+    explanations,
+    ...areas !== undefined ? { areas } : {}
+  };
+  return validateLinearExtension({ version: LINEAR_EXTENSION_VERSION, plugins: [candidate] }).plugins[0];
+}
+
 // src/packs/index.ts
 import { existsSync as existsSync6, readFileSync as readFileSync4 } from "node:fs";
 import { resolve as resolve4 } from "node:path";
@@ -7381,7 +7594,7 @@ var GATE_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 var ISSUE_KEY_RE = /^[A-Z][A-Z0-9]*-[0-9]+$/;
 var REF_KEY_RE = /(?:^|\/)([a-z]{2,5}-[0-9]+)(?:-|$)/i;
 var TITLE_KEY_RE = /\b([A-Z]{2,5}-[0-9]+)\b/;
-var isRecord2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function optStr(obj, key, ctx, code) {
   const v = obj[key];
   if (v === undefined)
@@ -7449,7 +7662,7 @@ function validateReceiptOptions(raw, ctx, code, extraAllowed) {
   };
 }
 function validatePolicyReceiptsConfig(raw) {
-  if (!isRecord2(raw))
+  if (!isRecord3(raw))
     throw new GatesError("policy_invalid", "receipts must be an object");
   if (raw.token !== undefined)
     throw new GatesError("policy_invalid", "receipts.token is forbidden in YAML; use token_env instead");
@@ -7537,7 +7750,7 @@ var CHECK_PACK_SCHEMA = "check-pack@1";
 var PACK_MAX_BYTES = 256 * 1024;
 var PACK_REF_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9][0-9]*$/;
 var CHECK_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
-var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function optString(obj, key, ctx) {
   const v = obj[key];
   if (v === undefined)
@@ -7569,7 +7782,7 @@ function optStringRecord(obj, key, ctx) {
   const v = obj[key];
   if (v === undefined)
     return;
-  if (!isRecord3(v))
+  if (!isRecord4(v))
     throw new GatesError("pack_invalid", `${ctx}.${key} must be a string map`);
   const out = {};
   for (const [k, val] of Object.entries(v)) {
@@ -7581,7 +7794,7 @@ function optStringRecord(obj, key, ctx) {
 }
 function validateCheck(raw, idx) {
   const ctx = `checks[${idx}]`;
-  if (!isRecord3(raw))
+  if (!isRecord4(raw))
     throw new GatesError("pack_invalid", `${ctx} must be an object`);
   const id = optString(raw, "id", ctx);
   if (id === undefined || !CHECK_ID_RE.test(id)) {
@@ -7700,7 +7913,7 @@ function validateCheck(raw, idx) {
       const handler = optString(raw, "handler", ctx);
       if (handler === undefined)
         throw new GatesError("pack_invalid", `${ctx} (builtin) requires handler`);
-      const defaults = raw.defaults !== undefined && isRecord3(raw.defaults) ? raw.defaults : undefined;
+      const defaults = raw.defaults !== undefined && isRecord4(raw.defaults) ? raw.defaults : undefined;
       return { ...base, kind: "builtin", handler, ...defaults !== undefined ? { defaults } : {} };
     }
     default:
@@ -7708,7 +7921,7 @@ function validateCheck(raw, idx) {
   }
 }
 function validateCheckPack(raw) {
-  if (!isRecord3(raw))
+  if (!isRecord4(raw))
     throw new GatesError("pack_invalid", "Check pack root must be an object");
   if (raw.schema !== CHECK_PACK_SCHEMA) {
     throw new GatesError("pack_invalid", `Expected schema "${CHECK_PACK_SCHEMA}"`);
@@ -7892,13 +8105,13 @@ async function resolveGitContext(options) {
 // src/packs/launch-readiness/package-discovery.ts
 import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync, statSync as statSync2 } from "node:fs";
 import { basename, join as join2, resolve } from "node:path";
-var isRecord4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseBins(raw) {
   const bins = {};
   if (typeof raw.bin === "string" && raw.bin.length > 0 && typeof raw.name === "string") {
     const shortName = raw.name.includes("/") ? raw.name.split("/").pop() : raw.name;
     bins[shortName] = raw.bin;
-  } else if (isRecord4(raw.bin)) {
+  } else if (isRecord5(raw.bin)) {
     for (const [k, v] of Object.entries(raw.bin)) {
       if (typeof v === "string" && v.length > 0)
         bins[k] = v;
@@ -7916,17 +8129,17 @@ function readPackageAt(dir) {
   } catch {
     return null;
   }
-  if (!isRecord4(raw) || typeof raw.name !== "string")
+  if (!isRecord5(raw) || typeof raw.name !== "string")
     return null;
   const deps = {};
-  if (isRecord4(raw.dependencies)) {
+  if (isRecord5(raw.dependencies)) {
     for (const [k, v] of Object.entries(raw.dependencies)) {
       if (typeof v === "string")
         deps[k] = v;
     }
   }
   const engines = {};
-  if (isRecord4(raw.engines)) {
+  if (isRecord5(raw.engines)) {
     for (const [k, v] of Object.entries(raw.engines)) {
       if (typeof v === "string")
         engines[k] = v;
@@ -7941,7 +8154,7 @@ function readPackageAt(dir) {
   };
 }
 function workspaceCandidateDirs(rootDir, workspaces) {
-  const patterns = Array.isArray(workspaces) ? workspaces.filter((x) => typeof x === "string") : isRecord4(workspaces) && Array.isArray(workspaces.packages) ? workspaces.packages.filter((x) => typeof x === "string") : [];
+  const patterns = Array.isArray(workspaces) ? workspaces.filter((x) => typeof x === "string") : isRecord5(workspaces) && Array.isArray(workspaces.packages) ? workspaces.packages.filter((x) => typeof x === "string") : [];
   const dirs = [];
   for (const pat of patterns) {
     if (pat.endsWith("/*")) {
@@ -9282,7 +9495,7 @@ function matchesGlobList(patterns, candidate) {
 // src/core/policy.ts
 var GATES_POLICY_SCHEMA = "gates-policy@2";
 var POLICY_MAX_BYTES = 256 * 1024;
-var isRecord5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord6 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var RULE_ID_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
 function readStringArray(raw, ctx) {
   if (!Array.isArray(raw) || raw.some((x) => typeof x !== "string" || x.length === 0)) {
@@ -9306,7 +9519,7 @@ function parseRequirement(raw, ctx) {
       return { kind: "check", check: raw };
     throw new GatesError("policy_invalid", `${ctx} must be a pack@major, pack/check, mandate:<scope>, or receipt:<gate>`);
   }
-  if (!isRecord5(raw)) {
+  if (!isRecord6(raw)) {
     throw new GatesError("policy_invalid", `${ctx} must be a string or requirement object`);
   }
   if (typeof raw.check === "string" && CHECK_ID_RE.test(raw.check)) {
@@ -9337,7 +9550,7 @@ function parseRequirement(raw, ctx) {
 function parseWhen(raw, ctx) {
   if (raw === undefined)
     return { always: true };
-  if (!isRecord5(raw))
+  if (!isRecord6(raw))
     throw new GatesError("policy_invalid", `${ctx}.when must be an object`);
   const allowed = new Set(["paths", "labels", "surface", "branches", "always"]);
   for (const key of Object.keys(raw)) {
@@ -9357,7 +9570,7 @@ function parseWhen(raw, ctx) {
   };
 }
 function validateGatesPolicy(raw) {
-  if (!isRecord5(raw))
+  if (!isRecord6(raw))
     throw new GatesError("policy_invalid", "Policy root must be an object");
   if (raw.schema !== GATES_POLICY_SCHEMA) {
     throw new GatesError("policy_invalid", `Expected schema "${GATES_POLICY_SCHEMA}"`);
@@ -9365,10 +9578,10 @@ function validateGatesPolicy(raw) {
   const packs = raw.packs === undefined ? [] : readStringArray(raw.packs, "packs");
   const config = {};
   if (raw.config !== undefined) {
-    if (!isRecord5(raw.config))
+    if (!isRecord6(raw.config))
       throw new GatesError("policy_invalid", "config must be a map of check_id -> object");
     for (const [k, v] of Object.entries(raw.config)) {
-      if (!CHECK_ID_RE.test(k) || !isRecord5(v)) {
+      if (!CHECK_ID_RE.test(k) || !isRecord6(v)) {
         throw new GatesError("policy_invalid", `config["${k}"] must key a valid check id to an object`);
       }
       config[k] = v;
@@ -9381,7 +9594,7 @@ function validateGatesPolicy(raw) {
   const seenIds = new Set;
   const rules = raw.rules.map((item, idx) => {
     const ctx = `rules[${idx}]`;
-    if (!isRecord5(item))
+    if (!isRecord6(item))
       throw new GatesError("policy_invalid", `${ctx} must be an object`);
     if (typeof item.id !== "string" || !RULE_ID_RE.test(item.id)) {
       throw new GatesError("policy_invalid", `${ctx}.id must be a non-empty kebab-case identifier`);
@@ -9559,7 +9772,7 @@ import { resolve as resolve5 } from "node:path";
 
 // src/core/mandate-crypto.ts
 var MAX_JWS_LENGTH = 8192;
-var isRecord6 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord7 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isAllZero = (bytes) => bytes.every((b) => b === 0);
 function readDerInteger(der, offset) {
   if (offset + 2 > der.length || der[offset] !== 2)
@@ -9606,7 +9819,7 @@ function derToP1363(sig, allowRawP1363 = true) {
   return out;
 }
 function normalizeP256PublicJwk(raw) {
-  if (!isRecord6(raw) || raw.kty !== "EC" || raw.crv !== "P-256")
+  if (!isRecord7(raw) || raw.kty !== "EC" || raw.crv !== "P-256")
     return null;
   if (raw.d !== undefined)
     return null;
@@ -9654,7 +9867,7 @@ function parseCompactJws(raw, maxLength = MAX_JWS_LENGTH) {
   } catch {
     return null;
   }
-  if (!isRecord6(header) || !isRecord6(payload) || typeof header.alg !== "string")
+  if (!isRecord7(header) || !isRecord7(payload) || typeof header.alg !== "string")
     return null;
   if (header.typ !== undefined && typeof header.typ !== "string")
     return null;
@@ -9711,7 +9924,7 @@ async function verifyWebAuthnAssertion(assertion, publicKeyJwk, options) {
   } catch {
     return { ok: false, code: "invalid_client_data", detail: "Malformed clientDataJSON" };
   }
-  if (!isRecord6(cd) || cd.type !== "webauthn.get") {
+  if (!isRecord7(cd) || cd.type !== "webauthn.get") {
     return { ok: false, code: "invalid_client_data_type", detail: "Expected clientData.type=webauthn.get" };
   }
   if (cd.challenge !== options.expectedChallenge) {
@@ -9880,15 +10093,15 @@ function findCoveringMandateScope(parentScopes, requiredScope) {
 // src/core/mandate-verify.ts
 var MANDATE_OFFLINE_PROOF_VERSION = "mandate-proof@1";
 var MANDATE_LINK_TYP = "mandate-link+jws";
-var isRecord7 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord8 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isNonNegInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 async function verifyMandateOfflineProof(proof, options = {}) {
-  if (!isRecord7(proof) || proof.version !== MANDATE_OFFLINE_PROOF_VERSION) {
+  if (!isRecord8(proof) || proof.version !== MANDATE_OFFLINE_PROOF_VERSION) {
     return { ok: false, code: "invalid_format", detail: `Expected version "${MANDATE_OFFLINE_PROOF_VERSION}"` };
   }
   const root = proof.root;
   const linksRaw = proof.links;
-  if (!isRecord7(root) || !Array.isArray(linksRaw) || !isRecord7(root.request) || !isRecord7(root.webauthn)) {
+  if (!isRecord8(root) || !Array.isArray(linksRaw) || !isRecord8(root.request) || !isRecord8(root.webauthn)) {
     return { ok: false, code: "invalid_structure", detail: "Missing root.request, root.webauthn, or links array" };
   }
   const req = root.request;
@@ -9928,7 +10141,7 @@ async function verifyMandateOfflineProof(proof, options = {}) {
     max_depth: req.max_depth,
     max_uses: req.max_uses,
     scopes: rootScopes,
-    cnfJwk: isRecord7(req.cnf) ? req.cnf.jwk : undefined
+    cnfJwk: isRecord8(req.cnf) ? req.cnf.jwk : undefined
   };
   let parentDigest = rootDigest;
   for (let i = 0;i < linksRaw.length; i++) {
@@ -9961,7 +10174,7 @@ async function verifyMandateOfflineProof(proof, options = {}) {
       max_depth: lp.max_depth,
       max_uses: lp.max_uses,
       scopes: linkScopes,
-      cnfJwk: isRecord7(lp.cnf) ? lp.cnf.jwk : undefined
+      cnfJwk: isRecord8(lp.cnf) ? lp.cnf.jwk : undefined
     };
   }
   const now = options.now ?? Math.floor(Date.now() / 1000);
@@ -9979,10 +10192,10 @@ async function verifyMandateOfflineProof(proof, options = {}) {
   return { ok: true, rootDigest, chainDigest, depth: linksRaw.length, scopes: parent.scopes, coveredBy };
 }
 async function verifyMandateStamp(stamp, jwks, options = {}) {
-  if (jwks === undefined || jwks === null || !isRecord7(jwks) || !Array.isArray(jwks.keys)) {
+  if (jwks === undefined || jwks === null || !isRecord8(jwks) || !Array.isArray(jwks.keys)) {
     return { verified: false, reason: "jwks_unavailable" };
   }
-  if (!isRecord7(stamp) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
+  if (!isRecord8(stamp) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
     return { verified: false, reason: "malformed" };
   }
   const parsed = parseCompactJws(stamp.attestation, 4096);
@@ -9991,7 +10204,7 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
   }
   if (parsed.signature.length !== 64)
     return { verified: false, reason: "bad_signature" };
-  const entry = jwks.keys.find((k) => isRecord7(k) && k.kid === parsed.header.kid);
+  const entry = jwks.keys.find((k) => isRecord8(k) && k.kid === parsed.header.kid);
   const jwk = entry !== undefined ? normalizeP256PublicJwk(entry) : null;
   const key = jwk !== null ? await importP256VerifyKey(jwk) : null;
   if (key === null)
@@ -10022,7 +10235,7 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
 }
 
 // src/runner/mandate-check.ts
-var isRecord8 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord9 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function loadJsonFromPath(path) {
   if (!existsSync7(path))
     return { ok: false, error: `File not found: ${path}` };
@@ -10082,7 +10295,7 @@ async function runMandateVerifyCheck(check, ctx) {
       }
     };
   }
-  if (check.jwks_path !== undefined || isRecord8(doc) && typeof doc.attestation === "string" && doc.version === undefined) {
+  if (check.jwks_path !== undefined || isRecord9(doc) && typeof doc.attestation === "string" && doc.version === undefined) {
     const jwksRes = check.jwks_path !== undefined ? loadJsonFromPath(resolve5(ctx.cwd, check.jwks_path)) : { ok: true, data: null };
     if (!jwksRes.ok) {
       return {
@@ -10173,27 +10386,27 @@ var SHA256_RE2 = /^[0-9a-f]{64}$/;
 var VERDICTS = new Set(["PASS", "AMENDED", "BLOCKING", "SKIPPED"]);
 var RECEIPT_SCHEMAS = new Set(["gate-receipt@v1", "gate-receipt@v2", "gate-receipt@v3"]);
 var MEDIA_KINDS = new Set(["screenshot", "video"]);
-var isRecord9 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord10 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseGateReceipt(raw, meta) {
-  if (!isRecord9(raw) || typeof raw.schema !== "string" || !RECEIPT_SCHEMAS.has(raw.schema)) {
+  if (!isRecord10(raw) || typeof raw.schema !== "string" || !RECEIPT_SCHEMAS.has(raw.schema)) {
     return { error: "Expected gate-receipt@v1, gate-receipt@v2, or gate-receipt@v3" };
   }
   const source = meta?.source ?? "file";
   if (raw.mandate !== undefined && (raw.schema !== "gate-receipt@v3" || source === "marker")) {
     return { error: "Forged mandate stamp on non-v3 or marker receipt", forgedMandate: true };
   }
-  if (typeof raw.gate !== "string" || !GATE_NAME_RE.test(raw.gate) || typeof raw.issue !== "string" || !ISSUE_KEY_RE.test(raw.issue) || typeof raw.verdict !== "string" || !VERDICTS.has(raw.verdict) || typeof raw.actor !== "string" || raw.actor.length === 0 || typeof raw.recorded_at !== "string" || raw.recorded_at.length === 0 || !isRecord9(raw.artifact) || typeof raw.artifact.sha256 !== "string" || !SHA256_RE2.test(raw.artifact.sha256) || !Array.isArray(raw.evidence)) {
+  if (typeof raw.gate !== "string" || !GATE_NAME_RE.test(raw.gate) || typeof raw.issue !== "string" || !ISSUE_KEY_RE.test(raw.issue) || typeof raw.verdict !== "string" || !VERDICTS.has(raw.verdict) || typeof raw.actor !== "string" || raw.actor.length === 0 || typeof raw.recorded_at !== "string" || raw.recorded_at.length === 0 || !isRecord10(raw.artifact) || typeof raw.artifact.sha256 !== "string" || !SHA256_RE2.test(raw.artifact.sha256) || !Array.isArray(raw.evidence)) {
     return { error: "Malformed gate-receipt fields" };
   }
   let artifact_copy;
   if (raw.artifact.copy !== undefined) {
     const c = raw.artifact.copy;
-    if (!isRecord9(c) || c.encoding !== "gzip+base64" || typeof c.content !== "string" || typeof c.bytes !== "number" || !Number.isSafeInteger(c.bytes) || c.bytes < 0 || c.bytes > ARTIFACT_COPY_MAX_BYTES) {
+    if (!isRecord10(c) || c.encoding !== "gzip+base64" || typeof c.content !== "string" || typeof c.bytes !== "number" || !Number.isSafeInteger(c.bytes) || c.bytes < 0 || c.bytes > ARTIFACT_COPY_MAX_BYTES) {
       return { error: "Malformed artifact.copy" };
     }
     artifact_copy = { encoding: "gzip+base64", content: c.content, bytes: c.bytes };
   }
-  const mandate = isRecord9(raw.mandate) ? raw.mandate : undefined;
+  const mandate = isRecord10(raw.mandate) ? raw.mandate : undefined;
   const legacy_receipt = {
     issue: raw.issue,
     ...typeof raw.user_impact === "string" && ["U0", "U1", "U2", "U3"].includes(raw.user_impact) ? { user_impact: raw.user_impact } : {},
@@ -10213,7 +10426,7 @@ function parseGateReceipt(raw, meta) {
     evidence: raw.evidence,
     ...typeof raw.authorized === "string" && raw.authorized.length > 0 ? { authorized: raw.authorized } : {},
     ...typeof raw.reason === "string" && raw.reason.length > 0 ? { reason: raw.reason } : {},
-    has_doctrine: isRecord9(raw.doctrine),
+    has_doctrine: isRecord10(raw.doctrine),
     ...mandate !== undefined ? { mandate } : {},
     ...typeof meta?.record_sha256 === "string" && SHA256_RE2.test(meta.record_sha256) ? { record_sha256: meta.record_sha256 } : {},
     ...typeof meta?.comment_id === "string" && meta.comment_id.length > 0 ? { comment_id: meta.comment_id } : {},
@@ -10221,7 +10434,7 @@ function parseGateReceipt(raw, meta) {
   };
 }
 function parseReceiptCollection(raw, opts) {
-  if (isRecord9(raw) && raw.contract_version === GATES_CONTRACT_V1 && Array.isArray(raw.receipts) && typeof raw.issue === "string") {
+  if (isRecord10(raw) && raw.contract_version === GATES_CONTRACT_V1 && Array.isArray(raw.receipts) && typeof raw.issue === "string") {
     if (opts?.expectedIssue !== undefined && raw.issue !== opts.expectedIssue) {
       return { error: `Receipt store answered issue "${raw.issue}" instead of requested "${opts.expectedIssue}"` };
     }
@@ -10230,7 +10443,7 @@ function parseReceiptCollection(raw, opts) {
     const receipts = [];
     let invalidCount = typeof raw.invalid === "number" && Number.isInteger(raw.invalid) && raw.invalid >= 0 ? raw.invalid : 0;
     for (const item of raw.receipts) {
-      if (!isRecord9(item) || item.payload === undefined) {
+      if (!isRecord10(item) || item.payload === undefined) {
         invalidCount += 1;
         continue;
       }
@@ -10256,13 +10469,13 @@ function parseReceiptCollection(raw, opts) {
   const receipts = [];
   let invalidCount = 0;
   for (const item of items) {
-    const target = isRecord9(item) && isRecord9(item.payload) ? item.payload : item;
-    const src = isRecord9(item) && item.source === "marker" ? "marker" : isRecord9(item) && typeof item.source === "string" && item.source.length > 0 && item.source !== "file" ? "store" : "file";
+    const target = isRecord10(item) && isRecord10(item.payload) ? item.payload : item;
+    const src = isRecord10(item) && item.source === "marker" ? "marker" : isRecord10(item) && typeof item.source === "string" && item.source.length > 0 && item.source !== "file" ? "store" : "file";
     const parsed = parseGateReceipt(target, {
       source: src,
-      ...isRecord9(item) && typeof item.created_at === "string" ? { created_at: item.created_at } : {},
-      ...isRecord9(item) && (typeof item.record_sha256 === "string" || item.record_sha256 === null) ? { record_sha256: item.record_sha256 } : {},
-      ...isRecord9(item) && typeof item.comment_id === "string" ? { comment_id: item.comment_id } : {}
+      ...isRecord10(item) && typeof item.created_at === "string" ? { created_at: item.created_at } : {},
+      ...isRecord10(item) && (typeof item.record_sha256 === "string" || item.record_sha256 === null) ? { record_sha256: item.record_sha256 } : {},
+      ...isRecord10(item) && typeof item.comment_id === "string" ? { comment_id: item.comment_id } : {}
     });
     if ("error" in parsed)
       invalidCount += 1;
@@ -10291,7 +10504,7 @@ async function verifyReceiptEvidenceDigests(receipt) {
         return { ok: false, detail: `evidence[${i}] must be a string in gate-receipt@v1` };
       continue;
     }
-    if (!isRecord9(item) || typeof item.kind !== "string")
+    if (!isRecord10(item) || typeof item.kind !== "string")
       return { ok: false, detail: `evidence[${i}] is malformed` };
     if (MEDIA_KINDS.has(item.kind)) {
       if (typeof item.asset_url !== "string" || !item.asset_url.startsWith("https://") || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256) || typeof item.bytes !== "number" || !Number.isSafeInteger(item.bytes) || item.bytes < 0) {
@@ -10300,7 +10513,7 @@ async function verifyReceiptEvidenceDigests(receipt) {
       continue;
     }
     if (item.kind === "review-report") {
-      if (!isRecord9(item.report) || item.report.verdict !== undefined || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256)) {
+      if (!isRecord10(item.report) || item.report.verdict !== undefined || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256)) {
         return { ok: false, detail: `evidence[${i}] (review-report) has invalid digest or report` };
       }
       continue;
@@ -10368,7 +10581,7 @@ import { join as join6 } from "node:path";
 import { gunzipSync } from "node:zlib";
 var DEFAULT_STORE_TIMEOUT_MS = 20000;
 var EVENT_FILE_MAX_BYTES = 256 * 1024;
-var isRecord10 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord11 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function isLoopbackHost2(hostname) {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
 }
@@ -10399,10 +10612,10 @@ function extractIssueFromGithubEvent(eventPath) {
     if (!st.isFile() || st.size > EVENT_FILE_MAX_BYTES)
       return null;
     const raw = JSON.parse(readFileSync6(eventPath, "utf8"));
-    if (!isRecord10(raw) || !isRecord10(raw.pull_request))
+    if (!isRecord11(raw) || !isRecord11(raw.pull_request))
       return null;
     const pr = raw.pull_request;
-    const ref = isRecord10(pr.head) && typeof pr.head.ref === "string" ? pr.head.ref : undefined;
+    const ref = isRecord11(pr.head) && typeof pr.head.ref === "string" ? pr.head.ref : undefined;
     const title = typeof pr.title === "string" ? pr.title : undefined;
     return extractIssueKeyFromText(ref, title).key;
   } catch {
@@ -10536,7 +10749,7 @@ async function loadRemoteReceipts(storeUrl, issue, check, ctx, cache) {
   if (res.status !== 200) {
     let errCode = `http_${res.status}`;
     const body = await readBoundedJson(res, 64 * 1024);
-    if (body.ok && isRecord10(body.data) && typeof body.data.code === "string" && body.data.code.length > 0) {
+    if (body.ok && isRecord11(body.data) && typeof body.data.code === "string" && body.data.code.length > 0) {
       errCode = body.data.code;
     }
     return put({ ok: false, code: "receipt_store_failed", detail: `Receipt store refused read (HTTP ${res.status}, ${errCode})` });
@@ -10970,145 +11183,114 @@ function parseEvalArgs(argv, defaultCwd) {
   let receiptsPath;
   let receiptStoreUrl;
   let outPath;
+  let prCommentPath;
+  let linearExtension = false;
+  let agent;
+  let model;
   let format = "text";
   let githubStepSummary;
   let githubOutput;
-  for (let i = 0;i < argv.length; i++) {
+  let i = 0;
+  const readVal = (flag, inline) => {
+    const r = takeValue(argv, i, flag, inline);
+    i = r.nextIndex;
+    return r.value;
+  };
+  for (;i < argv.length; i++) {
     const { flag, inline } = splitFlag(argv[i]);
     if (flag === "--help" || flag === "-h") {
       return { command: "eval", cwd, packs, checks, labels, surfaces, format, help: true };
     }
     switch (flag) {
-      case "--pack": {
-        const r = takeValue(argv, i, flag, inline);
-        packs.push(r.value);
-        i = r.nextIndex;
+      case "--pack":
+        packs.push(readVal(flag, inline));
         break;
-      }
-      case "--policy": {
-        const r = takeValue(argv, i, flag, inline);
-        policyPath = r.value;
-        i = r.nextIndex;
+      case "--policy":
+        policyPath = readVal(flag, inline);
         break;
-      }
-      case "--cwd": {
-        const r = takeValue(argv, i, flag, inline);
-        cwd = r.value;
-        i = r.nextIndex;
+      case "--cwd":
+        cwd = readVal(flag, inline);
         break;
-      }
-      case "--check": {
-        const r = takeValue(argv, i, flag, inline);
-        checks.push(r.value);
-        i = r.nextIndex;
+      case "--check":
+        checks.push(readVal(flag, inline));
         break;
-      }
-      case "--base": {
-        const r = takeValue(argv, i, flag, inline);
-        baseRef = r.value;
-        i = r.nextIndex;
+      case "--base":
+        baseRef = readVal(flag, inline);
         break;
-      }
-      case "--head": {
-        const r = takeValue(argv, i, flag, inline);
-        headRef = r.value;
-        i = r.nextIndex;
+      case "--head":
+        headRef = readVal(flag, inline);
         break;
-      }
-      case "--file": {
-        const r = takeValue(argv, i, flag, inline);
+      case "--file":
         files ??= [];
-        files.push(r.value);
-        i = r.nextIndex;
+        files.push(readVal(flag, inline));
         break;
-      }
-      case "--label": {
-        const r = takeValue(argv, i, flag, inline);
-        labels.push(...r.value.split(",").map((s) => s.trim()).filter(Boolean));
-        i = r.nextIndex;
+      case "--label":
+        labels.push(...readVal(flag, inline).split(",").map((s) => s.trim()).filter(Boolean));
         break;
-      }
-      case "--surface": {
-        const r = takeValue(argv, i, flag, inline);
-        surfaces.push(...r.value.split(",").map((s) => s.trim()).filter(Boolean));
-        i = r.nextIndex;
+      case "--surface":
+        surfaces.push(...readVal(flag, inline).split(",").map((s) => s.trim()).filter(Boolean));
         break;
-      }
-      case "--actor": {
-        const r = takeValue(argv, i, flag, inline);
-        actor = r.value;
-        i = r.nextIndex;
+      case "--actor":
+        actor = readVal(flag, inline);
         break;
-      }
-      case "--onboarding-url": {
-        const r = takeValue(argv, i, flag, inline);
-        onboardingUrl = r.value;
-        i = r.nextIndex;
+      case "--onboarding-url":
+        onboardingUrl = readVal(flag, inline);
         break;
-      }
-      case "--mandate-proof": {
-        const r = takeValue(argv, i, flag, inline);
-        mandateProofPath = r.value;
-        i = r.nextIndex;
+      case "--mandate-proof":
+        mandateProofPath = readVal(flag, inline);
         break;
-      }
-      case "--waiver-proof": {
-        const r = takeValue(argv, i, flag, inline);
-        waiverProofPath = r.value;
-        i = r.nextIndex;
+      case "--waiver-proof":
+        waiverProofPath = readVal(flag, inline);
         break;
-      }
-      case "--issue": {
-        const r = takeValue(argv, i, flag, inline);
-        issue = r.value;
-        i = r.nextIndex;
+      case "--issue":
+        issue = readVal(flag, inline);
         break;
-      }
-      case "--receipts": {
-        const r = takeValue(argv, i, flag, inline);
-        receiptsPath = r.value;
-        i = r.nextIndex;
+      case "--receipts":
+        receiptsPath = readVal(flag, inline);
         break;
-      }
-      case "--receipt-store": {
-        const r = takeValue(argv, i, flag, inline);
-        receiptStoreUrl = r.value;
-        i = r.nextIndex;
+      case "--receipt-store":
+        receiptStoreUrl = readVal(flag, inline);
         break;
-      }
-      case "--out": {
-        const r = takeValue(argv, i, flag, inline);
-        outPath = r.value;
-        i = r.nextIndex;
+      case "--out":
+        outPath = readVal(flag, inline);
         break;
-      }
+      case "--pr-comment":
+        prCommentPath = readVal(flag, inline);
+        break;
+      case "--linear-extension":
+        if (inline !== undefined)
+          throw new GatesError("invalid_arguments", "Flag --linear-extension takes no value");
+        linearExtension = true;
+        break;
+      case "--agent":
+        agent = readVal(flag, inline);
+        break;
+      case "--model":
+        model = readVal(flag, inline);
+        break;
       case "--format": {
-        const r = takeValue(argv, i, flag, inline);
-        if (r.value !== "text" && r.value !== "json" && r.value !== "github") {
-          throw new GatesError("invalid_arguments", `Invalid --format "${r.value}" (expected text, json, or github)`);
+        const val = readVal(flag, inline);
+        if (val !== "text" && val !== "json" && val !== "github" && val !== "pr-comment") {
+          throw new GatesError("invalid_arguments", `Invalid --format "${val}" (expected text, json, github, or pr-comment)`);
         }
-        format = r.value;
-        i = r.nextIndex;
+        format = val;
         break;
       }
       case "--json":
         format = "json";
         break;
-      case "--github-step-summary": {
-        const r = takeValue(argv, i, flag, inline);
-        githubStepSummary = r.value;
-        i = r.nextIndex;
+      case "--github-step-summary":
+        githubStepSummary = readVal(flag, inline);
         break;
-      }
-      case "--github-output": {
-        const r = takeValue(argv, i, flag, inline);
-        githubOutput = r.value;
-        i = r.nextIndex;
+      case "--github-output":
+        githubOutput = readVal(flag, inline);
         break;
-      }
       default:
         throw new GatesError("invalid_arguments", `Unknown flag or positional argument: ${flag}`);
     }
+  }
+  if (model !== undefined && agent === undefined) {
+    throw new GatesError("invalid_arguments", "Flag --model requires --agent");
   }
   return {
     command: "eval",
@@ -11131,6 +11313,10 @@ function parseEvalArgs(argv, defaultCwd) {
     ...receiptsPath !== undefined ? { receiptsPath } : {},
     ...receiptStoreUrl !== undefined ? { receiptStoreUrl } : {},
     ...outPath !== undefined ? { outPath } : {},
+    ...prCommentPath !== undefined ? { prCommentPath } : {},
+    ...linearExtension ? { linearExtension } : {},
+    ...agent !== undefined ? { agent } : {},
+    ...model !== undefined ? { model } : {},
     ...githubStepSummary !== undefined ? { githubStepSummary } : {},
     ...githubOutput !== undefined ? { githubOutput } : {}
   };
@@ -11214,10 +11400,14 @@ Options:
   --receipts <path>            Local JSON file or directory of stored gate receipts
   --receipt-store <url>        Base URL of a gates-contract/v1 receipt store (reads bearer from env)
   --out <file>                 Write canonical gate-attestation@2 JSON bundle to file
-  --format <text|json|github>  Output format (default: text)
+  --pr-comment <file>          Write Markdown summary table + linear:extension v1 block to file
+  --linear-extension           Append linear:extension v1 HTML comment block to text/github/summary output
+  --agent <name>               Agent ID (claude|codex|linear|pi|opencode or custom) for onBehalfOf attribution
+  --model <name>               Model identifier (<= 200 chars) for onBehalfOf attribution (requires --agent)
+  --format <text|json|github|pr-comment>  Output format (default: text)
   --json                       Shorthand for --format json
   --github-step-summary <path> Append Markdown summary table to GitHub Actions step summary
-  --github-output <path>       Write verdict, attestations_path, and attestations_sha outputs
+  --github-output <path>       Write verdict, attestations_path, attestations_sha, and pr_comment_path outputs
   --help, -h                   Show eval help`;
 var PACKS_HELP_TEXT = `Usage: gates packs [--json] [--help]
 
@@ -11281,6 +11471,36 @@ function formatGithubStepSummary(bundle) {
   lines.push("");
   return lines.join(`
 `);
+}
+function buildLinearExtensionFromBundle(bundle, options) {
+  if (options?.model !== undefined && options.agent === undefined) {
+    throw new GatesError("invalid_arguments", "model requires agent for linear:extension onBehalfOf attribution");
+  }
+  const plugins = [];
+  if (options?.agent !== undefined) {
+    plugins.push({
+      plugin: "onBehalfOf",
+      agent: options.agent,
+      ...options.model !== undefined ? { model: options.model } : {}
+    });
+  }
+  plugins.push(attestationsToRiskScore(bundle, {
+    ...options?.override !== undefined ? { override: options.override } : {},
+    ...options?.sha !== undefined ? { sha: options.sha } : {},
+    ...options?.userImpact !== undefined ? { userImpact: options.userImpact } : {}
+  }));
+  return validateLinearExtension({
+    version: LINEAR_EXTENSION_VERSION,
+    ...options?.visible !== undefined ? { visible: options.visible } : {},
+    plugins
+  });
+}
+function formatGithubPrComment(bundle, options) {
+  const summary = formatGithubStepSummary(bundle);
+  const extension = formatLinearExtension(buildLinearExtensionFromBundle(bundle, options));
+  return `${summary}
+${extension}
+`;
 }
 function formatPacksText(packs) {
   const lines = [];
@@ -11405,6 +11625,13 @@ async function runCli(argv, io = DEFAULT_IO) {
       ...parsed.receiptsPath !== undefined ? { receiptsPath: parsed.receiptsPath } : {},
       ...parsed.receiptStoreUrl !== undefined ? { receiptStoreUrl: parsed.receiptStoreUrl } : {}
     });
+    const needsLinearExt = Boolean(parsed.linearExtension) || parsed.prCommentPath !== undefined || parsed.format === "pr-comment" || parsed.agent !== undefined;
+    const linearOpts = {
+      ...parsed.agent !== undefined ? { agent: parsed.agent } : {},
+      ...parsed.model !== undefined ? { model: parsed.model } : {}
+    };
+    const extensionBlock = needsLinearExt ? formatLinearExtension(buildLinearExtensionFromBundle(bundle, linearOpts)) : undefined;
+    const prCommentBody = needsLinearExt ? formatGithubPrComment(bundle, linearOpts) : undefined;
     const jsonText = `${JSON.stringify(bundle, null, 2)}
 `;
     if (parsed.outPath !== undefined) {
@@ -11412,14 +11639,21 @@ async function runCli(argv, io = DEFAULT_IO) {
       mkdirSync2(dirname(absOut), { recursive: true });
       writeFileSync2(absOut, jsonText, "utf8");
     }
+    if (parsed.prCommentPath !== undefined && prCommentBody !== undefined) {
+      const absComment = resolve9(cwd, parsed.prCommentPath);
+      mkdirSync2(dirname(absComment), { recursive: true });
+      writeFileSync2(absComment, prCommentBody, "utf8");
+    }
     if (parsed.githubStepSummary !== undefined && parsed.githubStepSummary.length > 0) {
-      appendFileSync(parsed.githubStepSummary, formatGithubStepSummary(bundle), "utf8");
+      const summaryText = parsed.linearExtension && prCommentBody !== undefined ? prCommentBody : formatGithubStepSummary(bundle);
+      appendFileSync(parsed.githubStepSummary, summaryText, "utf8");
     }
     if (parsed.githubOutput !== undefined && parsed.githubOutput.length > 0) {
       const lines = [
         `verdict=${bundle.verdict}`,
         `attestations_sha=${bundle.bundle_sha}`,
-        `attestations_path=${parsed.outPath ?? ""}`
+        `attestations_path=${parsed.outPath ?? ""}`,
+        `pr_comment_path=${parsed.prCommentPath ?? ""}`
       ];
       appendFileSync(parsed.githubOutput, `${lines.join(`
 `)}
@@ -11427,10 +11661,16 @@ async function runCli(argv, io = DEFAULT_IO) {
     }
     if (parsed.format === "json") {
       io.stdout(jsonText.trimEnd());
+    } else if (parsed.format === "pr-comment") {
+      io.stdout(prCommentBody.trimEnd());
     } else if (parsed.format === "github") {
-      io.stdout(formatBundleGithubAnnotations(bundle));
+      const text = formatBundleGithubAnnotations(bundle);
+      io.stdout(parsed.linearExtension && extensionBlock !== undefined ? `${text}
+${extensionBlock}` : text);
     } else {
-      io.stdout(formatBundleText(bundle));
+      const text = formatBundleText(bundle);
+      io.stdout(parsed.linearExtension && extensionBlock !== undefined ? `${text}
+${extensionBlock}` : text);
     }
     return bundle.verdict === "pass" ? 0 : 1;
   } catch (err) {

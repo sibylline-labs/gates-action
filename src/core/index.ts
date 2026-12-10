@@ -3,6 +3,7 @@ export * from "./canonical";
 export * from "./check-pack";
 export * from "./errors";
 export * from "./glob";
+export * from "./linear-extension";
 export * from "./mandate-crypto";
 export * from "./mandate-scope";
 export * from "./mandate-verify";

@@ -1,10 +1,20 @@
 /**
- * Help text, deterministic text/JSON renderers, and GitHub Actions summary/annotation formatters.
+ * Help text, deterministic text/JSON renderers, GitHub Actions summary/annotation
+ * formatters, and Linear Reviews `linear:extension` v1 PR comment renderers.
  */
 
 import type { GateAttestationBundle } from "../core/attestation";
 import type { CheckPackV1 } from "../core/check-pack";
-import { toSafeErrorSummary } from "../core/errors";
+import { GatesError, toSafeErrorSummary } from "../core/errors";
+import {
+  attestationsToRiskScore,
+  formatLinearExtension,
+  LINEAR_EXTENSION_VERSION,
+  validateLinearExtension,
+  type LinearAgentId,
+  type LinearExtensionPlugin,
+  type LinearExtensionV1,
+} from "../core/linear-extension";
 
 export const CLI_VERSION = "2.0.0";
 
@@ -42,10 +52,14 @@ Options:
   --receipts <path>            Local JSON file or directory of stored gate receipts
   --receipt-store <url>        Base URL of a gates-contract/v1 receipt store (reads bearer from env)
   --out <file>                 Write canonical gate-attestation@2 JSON bundle to file
-  --format <text|json|github>  Output format (default: text)
+  --pr-comment <file>          Write Markdown summary table + linear:extension v1 block to file
+  --linear-extension           Append linear:extension v1 HTML comment block to text/github/summary output
+  --agent <name>               Agent ID (claude|codex|linear|pi|opencode or custom) for onBehalfOf attribution
+  --model <name>               Model identifier (<= 200 chars) for onBehalfOf attribution (requires --agent)
+  --format <text|json|github|pr-comment>  Output format (default: text)
   --json                       Shorthand for --format json
   --github-step-summary <path> Append Markdown summary table to GitHub Actions step summary
-  --github-output <path>       Write verdict, attestations_path, and attestations_sha outputs
+  --github-output <path>       Write verdict, attestations_path, attestations_sha, and pr_comment_path outputs
   --help, -h                   Show eval help`;
 
 export const PACKS_HELP_TEXT = `Usage: gates packs [--json] [--help]
@@ -55,6 +69,15 @@ List all built-in check packs and their check definitions.`;
 export const VERIFY_HELP_TEXT = `Usage: gates verify-attestation <file> [--json] [--help]
 
 Recompute and verify evidence_sha, attestation_sha, and bundle_sha on a gate-attestation@2 file.`;
+
+export interface FormatLinearPrCommentOptions {
+  readonly agent?: LinearAgentId;
+  readonly model?: string;
+  readonly visible?: boolean;
+  readonly override?: boolean;
+  readonly sha?: string;
+  readonly userImpact?: "U0" | "U1" | "U2" | "U3";
+}
 
 export function formatBundleText(bundle: GateAttestationBundle): string {
   const lines: Array<string> = [
@@ -109,6 +132,46 @@ export function formatGithubStepSummary(bundle: GateAttestationBundle): string {
   }
   lines.push("");
   return lines.join("\n");
+}
+
+/** Build a validated `LinearExtensionV1` payload (`riskScore` + optional `onBehalfOf`) from a `GateAttestationBundle`. */
+export function buildLinearExtensionFromBundle(
+  bundle: GateAttestationBundle,
+  options?: FormatLinearPrCommentOptions,
+): LinearExtensionV1 {
+  if (options?.model !== undefined && options.agent === undefined) {
+    throw new GatesError("invalid_arguments", "model requires agent for linear:extension onBehalfOf attribution");
+  }
+  const plugins: Array<LinearExtensionPlugin> = [];
+  if (options?.agent !== undefined) {
+    plugins.push({
+      plugin: "onBehalfOf",
+      agent: options.agent,
+      ...(options.model !== undefined ? { model: options.model } : {}),
+    });
+  }
+  plugins.push(
+    attestationsToRiskScore(bundle, {
+      ...(options?.override !== undefined ? { override: options.override } : {}),
+      ...(options?.sha !== undefined ? { sha: options.sha } : {}),
+      ...(options?.userImpact !== undefined ? { userImpact: options.userImpact } : {}),
+    }),
+  );
+  return validateLinearExtension({
+    version: LINEAR_EXTENSION_VERSION,
+    ...(options?.visible !== undefined ? { visible: options.visible } : {}),
+    plugins,
+  });
+}
+
+/** Render a complete GitHub PR comment pairing the Markdown summary table with the `linear:extension` v1 HTML comment block. */
+export function formatGithubPrComment(
+  bundle: GateAttestationBundle,
+  options?: FormatLinearPrCommentOptions,
+): string {
+  const summary = formatGithubStepSummary(bundle);
+  const extension = formatLinearExtension(buildLinearExtensionFromBundle(bundle, options));
+  return `${summary}\n${extension}\n`;
 }
 
 export function formatPacksText(packs: ReadonlyArray<CheckPackV1>): string {

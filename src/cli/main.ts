@@ -11,16 +11,19 @@ import {
   type GateAttestationBundle,
 } from "../core/attestation";
 import { GatesError, isGatesError } from "../core/errors";
+import { formatLinearExtension } from "../core/linear-extension";
 import { listBuiltinPacks } from "../packs/index";
 import { evaluateGates } from "../runner/evaluate";
 import { parseGatesArgs } from "./args";
 import {
+  buildLinearExtensionFromBundle,
   CLI_HELP_TEXT,
   CLI_VERSION,
   EVAL_HELP_TEXT,
   formatBundleGithubAnnotations,
   formatBundleText,
   formatCliError,
+  formatGithubPrComment,
   formatGithubStepSummary,
   formatPacksText,
   PACKS_HELP_TEXT,
@@ -142,30 +145,54 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
       ...(parsed.receiptStoreUrl !== undefined ? { receiptStoreUrl: parsed.receiptStoreUrl } : {}),
     });
 
+    const needsLinearExt =
+      Boolean(parsed.linearExtension) ||
+      parsed.prCommentPath !== undefined ||
+      parsed.format === "pr-comment" ||
+      parsed.agent !== undefined;
+
+    const linearOpts = {
+      ...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
+      ...(parsed.model !== undefined ? { model: parsed.model } : {}),
+    };
+    const extensionBlock = needsLinearExt ? formatLinearExtension(buildLinearExtensionFromBundle(bundle, linearOpts)) : undefined;
+    const prCommentBody = needsLinearExt ? formatGithubPrComment(bundle, linearOpts) : undefined;
+
     const jsonText = `${JSON.stringify(bundle, null, 2)}\n`;
     if (parsed.outPath !== undefined) {
       const absOut = resolve(cwd, parsed.outPath);
       mkdirSync(dirname(absOut), { recursive: true });
       writeFileSync(absOut, jsonText, "utf8");
     }
+    if (parsed.prCommentPath !== undefined && prCommentBody !== undefined) {
+      const absComment = resolve(cwd, parsed.prCommentPath);
+      mkdirSync(dirname(absComment), { recursive: true });
+      writeFileSync(absComment, prCommentBody, "utf8");
+    }
     if (parsed.githubStepSummary !== undefined && parsed.githubStepSummary.length > 0) {
-      appendFileSync(parsed.githubStepSummary, formatGithubStepSummary(bundle), "utf8");
+      const summaryText = parsed.linearExtension && prCommentBody !== undefined ? prCommentBody : formatGithubStepSummary(bundle);
+      appendFileSync(parsed.githubStepSummary, summaryText, "utf8");
     }
     if (parsed.githubOutput !== undefined && parsed.githubOutput.length > 0) {
       const lines = [
         `verdict=${bundle.verdict}`,
         `attestations_sha=${bundle.bundle_sha}`,
         `attestations_path=${parsed.outPath ?? ""}`,
+        `pr_comment_path=${parsed.prCommentPath ?? ""}`,
       ];
       appendFileSync(parsed.githubOutput, `${lines.join("\n")}\n`, "utf8");
     }
 
     if (parsed.format === "json") {
       io.stdout(jsonText.trimEnd());
+    } else if (parsed.format === "pr-comment") {
+      io.stdout(prCommentBody!.trimEnd());
     } else if (parsed.format === "github") {
-      io.stdout(formatBundleGithubAnnotations(bundle));
+      const text = formatBundleGithubAnnotations(bundle);
+      io.stdout(parsed.linearExtension && extensionBlock !== undefined ? `${text}\n${extensionBlock}` : text);
     } else {
-      io.stdout(formatBundleText(bundle));
+      const text = formatBundleText(bundle);
+      io.stdout(parsed.linearExtension && extensionBlock !== undefined ? `${text}\n${extensionBlock}` : text);
     }
     return bundle.verdict === "pass" ? 0 : 1;
   } catch (err) {

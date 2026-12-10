@@ -4,6 +4,8 @@
 
 import { GatesError } from "../core/errors";
 
+export type EvalOutputFormat = "text" | "json" | "github" | "pr-comment";
+
 export interface EvalCliArgs {
   readonly command: "eval";
   readonly cwd: string;
@@ -23,7 +25,11 @@ export interface EvalCliArgs {
   readonly receiptsPath?: string;
   readonly receiptStoreUrl?: string;
   readonly outPath?: string;
-  readonly format: "text" | "json" | "github";
+  readonly prCommentPath?: string;
+  readonly linearExtension?: boolean;
+  readonly agent?: string;
+  readonly model?: string;
+  readonly format: EvalOutputFormat;
   readonly githubStepSummary?: string;
   readonly githubOutput?: string;
   readonly help: boolean;
@@ -83,146 +89,116 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
   let receiptsPath: string | undefined;
   let receiptStoreUrl: string | undefined;
   let outPath: string | undefined;
-  let format: "text" | "json" | "github" = "text";
+  let prCommentPath: string | undefined;
+  let linearExtension = false;
+  let agent: string | undefined;
+  let model: string | undefined;
+  let format: EvalOutputFormat = "text";
   let githubStepSummary: string | undefined;
   let githubOutput: string | undefined;
 
-  for (let i = 0; i < argv.length; i++) {
+  let i = 0;
+  const readVal = (flag: string, inline?: string): string => {
+    const r = takeValue(argv, i, flag, inline);
+    i = r.nextIndex;
+    return r.value;
+  };
+
+  for (; i < argv.length; i++) {
     const { flag, inline } = splitFlag(argv[i]!);
     if (flag === "--help" || flag === "-h") {
       return { command: "eval", cwd, packs, checks, labels, surfaces, format, help: true };
     }
     switch (flag) {
-      case "--pack": {
-        const r = takeValue(argv, i, flag, inline);
-        packs.push(r.value);
-        i = r.nextIndex;
+      case "--pack":
+        packs.push(readVal(flag, inline));
         break;
-      }
-      case "--policy": {
-        const r = takeValue(argv, i, flag, inline);
-        policyPath = r.value;
-        i = r.nextIndex;
+      case "--policy":
+        policyPath = readVal(flag, inline);
         break;
-      }
-      case "--cwd": {
-        const r = takeValue(argv, i, flag, inline);
-        cwd = r.value;
-        i = r.nextIndex;
+      case "--cwd":
+        cwd = readVal(flag, inline);
         break;
-      }
-      case "--check": {
-        const r = takeValue(argv, i, flag, inline);
-        checks.push(r.value);
-        i = r.nextIndex;
+      case "--check":
+        checks.push(readVal(flag, inline));
         break;
-      }
-      case "--base": {
-        const r = takeValue(argv, i, flag, inline);
-        baseRef = r.value;
-        i = r.nextIndex;
+      case "--base":
+        baseRef = readVal(flag, inline);
         break;
-      }
-      case "--head": {
-        const r = takeValue(argv, i, flag, inline);
-        headRef = r.value;
-        i = r.nextIndex;
+      case "--head":
+        headRef = readVal(flag, inline);
         break;
-      }
-      case "--file": {
-        const r = takeValue(argv, i, flag, inline);
+      case "--file":
         files ??= [];
-        files.push(r.value);
-        i = r.nextIndex;
+        files.push(readVal(flag, inline));
         break;
-      }
-      case "--label": {
-        const r = takeValue(argv, i, flag, inline);
-        labels.push(...r.value.split(",").map((s) => s.trim()).filter(Boolean));
-        i = r.nextIndex;
+      case "--label":
+        labels.push(...readVal(flag, inline).split(",").map((s) => s.trim()).filter(Boolean));
         break;
-      }
-      case "--surface": {
-        const r = takeValue(argv, i, flag, inline);
-        surfaces.push(...r.value.split(",").map((s) => s.trim()).filter(Boolean));
-        i = r.nextIndex;
+      case "--surface":
+        surfaces.push(...readVal(flag, inline).split(",").map((s) => s.trim()).filter(Boolean));
         break;
-      }
-      case "--actor": {
-        const r = takeValue(argv, i, flag, inline);
-        actor = r.value;
-        i = r.nextIndex;
+      case "--actor":
+        actor = readVal(flag, inline);
         break;
-      }
-      case "--onboarding-url": {
-        const r = takeValue(argv, i, flag, inline);
-        onboardingUrl = r.value;
-        i = r.nextIndex;
+      case "--onboarding-url":
+        onboardingUrl = readVal(flag, inline);
         break;
-      }
-      case "--mandate-proof": {
-        const r = takeValue(argv, i, flag, inline);
-        mandateProofPath = r.value;
-        i = r.nextIndex;
+      case "--mandate-proof":
+        mandateProofPath = readVal(flag, inline);
         break;
-      }
-      case "--waiver-proof": {
-        const r = takeValue(argv, i, flag, inline);
-        waiverProofPath = r.value;
-        i = r.nextIndex;
+      case "--waiver-proof":
+        waiverProofPath = readVal(flag, inline);
         break;
-      }
-      case "--issue": {
-        const r = takeValue(argv, i, flag, inline);
-        issue = r.value;
-        i = r.nextIndex;
+      case "--issue":
+        issue = readVal(flag, inline);
         break;
-      }
-      case "--receipts": {
-        const r = takeValue(argv, i, flag, inline);
-        receiptsPath = r.value;
-        i = r.nextIndex;
+      case "--receipts":
+        receiptsPath = readVal(flag, inline);
         break;
-      }
-      case "--receipt-store": {
-        const r = takeValue(argv, i, flag, inline);
-        receiptStoreUrl = r.value;
-        i = r.nextIndex;
+      case "--receipt-store":
+        receiptStoreUrl = readVal(flag, inline);
         break;
-      }
-      case "--out": {
-        const r = takeValue(argv, i, flag, inline);
-        outPath = r.value;
-        i = r.nextIndex;
+      case "--out":
+        outPath = readVal(flag, inline);
         break;
-      }
+      case "--pr-comment":
+        prCommentPath = readVal(flag, inline);
+        break;
+      case "--linear-extension":
+        if (inline !== undefined) throw new GatesError("invalid_arguments", "Flag --linear-extension takes no value");
+        linearExtension = true;
+        break;
+      case "--agent":
+        agent = readVal(flag, inline);
+        break;
+      case "--model":
+        model = readVal(flag, inline);
+        break;
       case "--format": {
-        const r = takeValue(argv, i, flag, inline);
-        if (r.value !== "text" && r.value !== "json" && r.value !== "github") {
-          throw new GatesError("invalid_arguments", `Invalid --format "${r.value}" (expected text, json, or github)`);
+        const val = readVal(flag, inline);
+        if (val !== "text" && val !== "json" && val !== "github" && val !== "pr-comment") {
+          throw new GatesError("invalid_arguments", `Invalid --format "${val}" (expected text, json, github, or pr-comment)`);
         }
-        format = r.value;
-        i = r.nextIndex;
+        format = val;
         break;
       }
       case "--json":
         format = "json";
         break;
-      case "--github-step-summary": {
-        const r = takeValue(argv, i, flag, inline);
-        githubStepSummary = r.value;
-        i = r.nextIndex;
+      case "--github-step-summary":
+        githubStepSummary = readVal(flag, inline);
         break;
-      }
-      case "--github-output": {
-        const r = takeValue(argv, i, flag, inline);
-        githubOutput = r.value;
-        i = r.nextIndex;
+      case "--github-output":
+        githubOutput = readVal(flag, inline);
         break;
-      }
       default:
         throw new GatesError("invalid_arguments", `Unknown flag or positional argument: ${flag}`);
     }
+  }
+
+  if (model !== undefined && agent === undefined) {
+    throw new GatesError("invalid_arguments", "Flag --model requires --agent");
   }
 
   return {
@@ -246,6 +222,10 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
     ...(receiptsPath !== undefined ? { receiptsPath } : {}),
     ...(receiptStoreUrl !== undefined ? { receiptStoreUrl } : {}),
     ...(outPath !== undefined ? { outPath } : {}),
+    ...(prCommentPath !== undefined ? { prCommentPath } : {}),
+    ...(linearExtension ? { linearExtension } : {}),
+    ...(agent !== undefined ? { agent } : {}),
+    ...(model !== undefined ? { model } : {}),
     ...(githubStepSummary !== undefined ? { githubStepSummary } : {}),
     ...(githubOutput !== undefined ? { githubOutput } : {}),
   };

@@ -56,3 +56,12 @@ Maps repository context (`changedFiles`, `labels`, `surfaces`, `branch`) to requ
 
 - `v2` mode runs when `mode: v2`, or `pack` / `policy` is set, or `token` is empty and `gates.yaml` exists. It executes `node "$GITHUB_ACTION_PATH/dist/gates.mjs" eval` directly with zero `eris` install; when `policy` is paired with `token` (and no local `receipts` path is set), `scripts/run-v2.sh` passes `api-url` as the fallback hosted receipt-store URL so `receipt:<gate>` policies run directly in v2 mode.
 - `v1` mode preserves the exact `scripts/install-eris.sh` + `eris gate ci` pipeline for existing callers passing `token` without `pack`/`policy`, failing closed if `token` is empty.
+
+## 5. `linear:extension` v1 PR Comment Formatter
+
+`src/core/linear-extension.ts` implements Linear Reviews' open `linear:extension` v1 protocol as a pure, zero-dependency module:
+
+- `validateLinearExtension()` and `formatLinearExtension()` enforce exact field whitelists and bounds (`version: 1`, optional `visible: boolean`, `onBehalfOf` with single-line `agent` + optional `model <= 200`, and `riskScore` with integer `level` `1..4`, optional 40-hex `sha`, optional `override: boolean`, `<= 8` `explanations` `<= 200` chars, and `<= 8` `areas` with single-line `name <= 60` chars, integer `level` `1..4`, and optional `explanation <= 200` chars), failing closed with `linear_extension_invalid` on any unknown field or out-of-range value.
+- HTML comment serialization escapes `--(!?)>` sequences inside JSON strings as `--$1\u003e` so `-->` or `--!>` inside check explanations can never close the `<!-- linear:extension {...} -->` wrapper while preserving exact `JSON.parse` round-trip equality.
+- `attestationsToRiskScore()` maps `GateAttestationBundle` or `GateAttestationV2[]` verdicts (`pass`, `waived`, `fail`), `mandate_proof` status, and user-impact levels into prioritized, secret-redacted `riskScore` areas (`<= 8` with `+K additional checks` roll-up) and explanations.
+- `gates eval` exposes `--format pr-comment`, `--pr-comment <file>`, `--linear-extension`, `--agent <name>`, and `--model <name>` (and `action.yml` exposes `pr-comment-out`, `agent`, `model`, and output `pr-comment-path`).

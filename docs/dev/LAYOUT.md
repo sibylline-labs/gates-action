@@ -26,6 +26,7 @@ gates-action/
 │   │   ├── check-pack.ts               # check-pack@1 strict YAML/JSON parser & validator
 │   │   ├── errors.ts                   # Stable GatesError catalog (1:1 with docs/ERRORS.md)
 │   │   ├── glob.ts                     # Deterministic glob matcher with negation
+│   │   ├── linear-extension.ts         # linear:extension v1 validator, HTML-comment serializer & riskScore mapper
 │   │   ├── mandate-crypto.ts           # Pure WebCrypto P-256 DER/JWS/WebAuthn primitives
 │   │   ├── mandate-scope.ts            # Mandate Spec v1 scope parser & narrowing lattice
 │   │   ├── mandate-verify.ts           # Tier 1 offline & Tier 2 MandateStamp verifier
