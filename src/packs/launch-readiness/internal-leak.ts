@@ -14,6 +14,7 @@ import {
   DEFAULT_FORBIDDEN_DOMAINS,
   DEFAULT_FORBIDDEN_PATHS,
   DEFAULT_SKIP_PATHS,
+  DEVICE_USER_CODE_RE,
   SECRET_LITERAL_RE,
   STANDARD_PREFIXES,
   TRACKER_KEY_RE,
@@ -81,7 +82,21 @@ export function runZeroInternalLeakCheck(
     if (diagnostics.length < maxFindings) diagnostics.push(diag);
   };
 
+  const leadingCompoundAllowed = (line: string, index: number): boolean => {
+    if (index < 2 || line[index - 1] !== "-") return false;
+    let start = index - 2;
+    while (start > 0 && /[A-Z]/.test(line[start - 1]!)) start--;
+    const head = line.slice(start, index - 1);
+    return head.length >= 2 && allowedPrefixes.has(head) && (start === 0 || !/[A-Za-z0-9]/.test(line[start - 1]!));
+  };
+
   const scanText = (label: string, text: string): void => {
+    const deviceCodes = new Set<string>();
+    DEVICE_USER_CODE_RE.lastIndex = 0;
+    for (const dm of text.matchAll(DEVICE_USER_CODE_RE)) {
+      if (dm[1] !== undefined) deviceCodes.add(dm[1]);
+    }
+
     const lines = text.replace(/\r\n/g, "\n").split("\n");
     for (let i = 0; i < lines.length && diagnostics.length < maxFindings; i++) {
       const line = lines[i]!;
@@ -91,7 +106,12 @@ export function runZeroInternalLeakCheck(
       TRACKER_KEY_RE.lastIndex = 0;
       for (const m of line.matchAll(TRACKER_KEY_RE)) {
         const prefix = m[1]!;
-        if (customPrefixes.includes(prefix) || !allowedPrefixes.has(prefix)) {
+        const idx = m.index ?? 0;
+        const isCustomForbidden = customPrefixes.includes(prefix);
+        const isExempt =
+          !isCustomForbidden &&
+          (allowedPrefixes.has(prefix) || deviceCodes.has(m[0]) || leadingCompoundAllowed(line, idx));
+        if (!isExempt) {
           pushHit({
             code: "internal_leak_detected",
             severity: "error",

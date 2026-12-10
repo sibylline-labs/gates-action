@@ -8544,7 +8544,9 @@ var STANDARD_PREFIXES = new Set([
   "AES",
   "ANSI",
   "API",
+  "APR",
   "ASCII",
+  "AUG",
   "CD",
   "CI",
   "CLI",
@@ -8552,6 +8554,7 @@ var STANDARD_PREFIXES = new Set([
   "CVE",
   "CWE",
   "DB",
+  "DEC",
   "DER",
   "DNS",
   "ECDSA",
@@ -8560,6 +8563,7 @@ var STANDARD_PREFIXES = new Set([
   "ERC",
   "ES",
   "EXAMPLE",
+  "FEB",
   "FS",
   "HTML",
   "HTTP",
@@ -8568,12 +8572,20 @@ var STANDARD_PREFIXES = new Set([
   "IP",
   "IPC",
   "ISO",
+  "JAN",
   "JSON",
+  "JUL",
+  "JUN",
   "JWK",
   "JWS",
   "JWT",
+  "MAR",
+  "MAY",
   "MIT",
+  "NFR",
+  "NOV",
   "NPM",
+  "OCT",
   "OIDC",
   "OK",
   "OS",
@@ -8584,6 +8596,7 @@ var STANDARD_PREFIXES = new Set([
   "RPC",
   "RSA",
   "SDK",
+  "SEP",
   "SHA",
   "SQL",
   "SSL",
@@ -8601,6 +8614,7 @@ var STANDARD_PREFIXES = new Set([
   "VM",
   "YAML"
 ]);
+var DEVICE_USER_CODE_RE = /(?:user_code["']?\s*[:=]\s*["']|[?&]code=)([A-Z]{2,6}-\d+)\b/g;
 var DEFAULT_SKIP_PATHS = new Set([
   "bun.lock",
   "package-lock.json",
@@ -8706,7 +8720,22 @@ function runZeroInternalLeakCheck(config, ctx) {
     if (diagnostics.length < maxFindings)
       diagnostics.push(diag);
   };
+  const leadingCompoundAllowed = (line, index) => {
+    if (index < 2 || line[index - 1] !== "-")
+      return false;
+    let start = index - 2;
+    while (start > 0 && /[A-Z]/.test(line[start - 1]))
+      start--;
+    const head = line.slice(start, index - 1);
+    return head.length >= 2 && allowedPrefixes.has(head) && (start === 0 || !/[A-Za-z0-9]/.test(line[start - 1]));
+  };
   const scanText = (label, text) => {
+    const deviceCodes = new Set;
+    DEVICE_USER_CODE_RE.lastIndex = 0;
+    for (const dm of text.matchAll(DEVICE_USER_CODE_RE)) {
+      if (dm[1] !== undefined)
+        deviceCodes.add(dm[1]);
+    }
     const lines = text.replace(/\r\n/g, `
 `).split(`
 `);
@@ -8717,7 +8746,10 @@ function runZeroInternalLeakCheck(config, ctx) {
       TRACKER_KEY_RE.lastIndex = 0;
       for (const m of line.matchAll(TRACKER_KEY_RE)) {
         const prefix = m[1];
-        if (customPrefixes.includes(prefix) || !allowedPrefixes.has(prefix)) {
+        const idx = m.index ?? 0;
+        const isCustomForbidden = customPrefixes.includes(prefix);
+        const isExempt = !isCustomForbidden && (allowedPrefixes.has(prefix) || deviceCodes.has(m[0]) || leadingCompoundAllowed(line, idx));
+        if (!isExempt) {
           pushHit({
             code: "internal_leak_detected",
             severity: "error",
