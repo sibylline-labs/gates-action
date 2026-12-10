@@ -8,6 +8,14 @@ import { canonicalJson, sha256Hex } from "./canonical";
 import { CHECK_ID_RE, PACK_REF_RE, type CheckPackV1 } from "./check-pack";
 import { GatesError } from "./errors";
 import { matchesGlobList } from "./glob";
+import {
+  GATE_NAME_RE,
+  mergeReceiptOptions,
+  validatePolicyReceiptsConfig,
+  validateReceiptOptions,
+  type PolicyReceiptsConfig,
+  type ReceiptSharedOptions,
+} from "./receipt-config";
 
 export const GATES_POLICY_SCHEMA = "gates-policy@2" as const;
 export const POLICY_MAX_BYTES = 256 * 1024;
@@ -30,10 +38,16 @@ export interface PolicyMandateRequirement {
   readonly expected_origin?: string;
 }
 
+export interface PolicyReceiptRequirement extends ReceiptSharedOptions {
+  readonly kind: "receipt";
+  readonly gate: string;
+}
+
 export type PolicyRequirement =
   | { readonly kind: "pack"; readonly pack: string }
   | { readonly kind: "check"; readonly check: string }
-  | PolicyMandateRequirement;
+  | PolicyMandateRequirement
+  | PolicyReceiptRequirement;
 
 export interface PolicyRule {
   readonly id: string;
@@ -45,6 +59,7 @@ export interface GatesPolicyV2 {
   readonly schema: typeof GATES_POLICY_SCHEMA;
   readonly packs: ReadonlyArray<string>;
   readonly config: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly receipts?: PolicyReceiptsConfig;
   readonly rules: ReadonlyArray<PolicyRule>;
 }
 
@@ -60,6 +75,7 @@ export interface ResolvedCheckRequirement {
   readonly pack: string;
   readonly rule_ids: ReadonlyArray<string>;
   readonly mandate?: PolicyMandateRequirement;
+  readonly receipt?: PolicyReceiptRequirement;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -76,16 +92,15 @@ function readStringArray(raw: unknown, ctx: string): ReadonlyArray<string> {
 
 function parseRequirement(raw: unknown, ctx: string): PolicyRequirement {
   if (typeof raw === "string") {
-    if (raw.startsWith("mandate:")) {
-      return { kind: "mandate", scope: raw };
+    if (raw.startsWith("mandate:")) return { kind: "mandate", scope: raw };
+    if (raw.startsWith("receipt:")) {
+      const gate = raw.slice("receipt:".length);
+      if (!GATE_NAME_RE.test(gate)) throw new GatesError("policy_invalid", `${ctx} receipt gate must be a kebab-case slug`);
+      return { kind: "receipt", gate };
     }
-    if (PACK_REF_RE.test(raw)) {
-      return { kind: "pack", pack: raw };
-    }
-    if (CHECK_ID_RE.test(raw)) {
-      return { kind: "check", check: raw };
-    }
-    throw new GatesError("policy_invalid", `${ctx} must be a pack@major, pack/check, or mandate:<scope>`);
+    if (PACK_REF_RE.test(raw)) return { kind: "pack", pack: raw };
+    if (CHECK_ID_RE.test(raw)) return { kind: "check", check: raw };
+    throw new GatesError("policy_invalid", `${ctx} must be a pack@major, pack/check, mandate:<scope>, or receipt:<gate>`);
   }
   if (!isRecord(raw)) {
     throw new GatesError("policy_invalid", `${ctx} must be a string or requirement object`);
@@ -95,6 +110,11 @@ function parseRequirement(raw: unknown, ctx: string): PolicyRequirement {
   }
   if (typeof raw.pack === "string" && PACK_REF_RE.test(raw.pack)) {
     return { kind: "pack", pack: raw.pack };
+  }
+  if (typeof raw.receipt === "string") {
+    if (!GATE_NAME_RE.test(raw.receipt)) throw new GatesError("policy_invalid", `${ctx}.receipt must be a kebab-case gate slug`);
+    const opts = validateReceiptOptions(raw, ctx, "policy_invalid", ["receipt"]);
+    return { kind: "receipt", gate: raw.receipt, ...opts };
   }
   if (typeof raw.mandate === "string" && raw.mandate.startsWith("mandate:")) {
     return {
@@ -107,7 +127,7 @@ function parseRequirement(raw: unknown, ctx: string): PolicyRequirement {
       ...(typeof raw.expected_origin === "string" ? { expected_origin: raw.expected_origin } : {}),
     };
   }
-  throw new GatesError("policy_invalid", `${ctx} requirement object must specify pack, check, or mandate`);
+  throw new GatesError("policy_invalid", `${ctx} requirement object must specify pack, check, mandate, or receipt`);
 }
 
 function parseWhen(raw: unknown, ctx: string): PolicyRuleWhen {
@@ -147,6 +167,7 @@ export function validateGatesPolicy(raw: unknown): GatesPolicyV2 {
       config[k] = v;
     }
   }
+  const receipts = raw.receipts !== undefined ? validatePolicyReceiptsConfig(raw.receipts) : undefined;
   if (!Array.isArray(raw.rules) || raw.rules.length === 0) {
     throw new GatesError("policy_invalid", "rules must be a non-empty array");
   }
@@ -168,7 +189,7 @@ export function validateGatesPolicy(raw: unknown): GatesPolicyV2 {
     const require = item.require.map((req, rIdx) => parseRequirement(req, `${ctx}.require[${rIdx}]`));
     return { id: item.id, when, require };
   });
-  return { schema: GATES_POLICY_SCHEMA, packs, config, rules };
+  return { schema: GATES_POLICY_SCHEMA, packs, config, ...(receipts !== undefined ? { receipts } : {}), rules };
 }
 
 export function parseGatesPolicyYaml(source: string): GatesPolicyV2 {
@@ -221,13 +242,16 @@ export function evaluatePolicyRules(
     }
   }
 
-  const acc = new Map<string, { pack: string; rules: Set<string>; mandate?: PolicyMandateRequirement }>();
-  const add = (checkId: string, pack: string, ruleId: string, mandate?: PolicyMandateRequirement): void => {
+  const acc = new Map<string, { pack: string; rules: Set<string>; mandate?: PolicyMandateRequirement; receipt?: PolicyReceiptRequirement }>();
+  const add = (checkId: string, pack: string, ruleId: string, mandate?: PolicyMandateRequirement, receipt?: PolicyReceiptRequirement): void => {
     const existing = acc.get(checkId);
     if (existing !== undefined) {
       existing.rules.add(ruleId);
+      if (receipt !== undefined) {
+        existing.receipt = existing.receipt !== undefined ? mergeReceiptOptions(existing.receipt, receipt) : receipt;
+      }
     } else {
-      acc.set(checkId, { pack, rules: new Set([ruleId]), ...(mandate !== undefined ? { mandate } : {}) });
+      acc.set(checkId, { pack, rules: new Set([ruleId]), ...(mandate !== undefined ? { mandate } : {}), ...(receipt !== undefined ? { receipt } : {}) });
     }
   };
 
@@ -236,19 +260,16 @@ export function evaluatePolicyRules(
     for (const req of rule.require) {
       if (req.kind === "pack") {
         const pack = packs.get(req.pack);
-        if (pack === undefined) {
-          throw new GatesError("unknown_pack", `Policy rule "${rule.id}" requires unknown pack "${req.pack}"`);
-        }
+        if (pack === undefined) throw new GatesError("unknown_pack", `Policy rule "${rule.id}" requires unknown pack "${req.pack}"`);
         for (const check of pack.checks) add(check.id, pack.pack, rule.id);
       } else if (req.kind === "check") {
         const ownerPack = checkToPack.get(req.check);
-        if (ownerPack === undefined) {
-          throw new GatesError("unknown_check", `Policy rule "${rule.id}" requires unknown check "${req.check}"`);
-        }
+        if (ownerPack === undefined) throw new GatesError("unknown_check", `Policy rule "${rule.id}" requires unknown check "${req.check}"`);
         add(req.check, ownerPack, rule.id);
+      } else if (req.kind === "receipt") {
+        add(`receipt/${req.gate}`, "policy-receipt@2", rule.id, undefined, req);
       } else {
-        const checkId = `mandate/${rule.id}`;
-        add(checkId, "policy-mandate@2", rule.id, req);
+        add(`mandate/${rule.id}`, "policy-mandate@2", rule.id, req);
       }
     }
   }
@@ -260,5 +281,6 @@ export function evaluatePolicyRules(
       pack: entry.pack,
       rule_ids: [...entry.rules].sort(),
       ...(entry.mandate !== undefined ? { mandate: entry.mandate } : {}),
+      ...(entry.receipt !== undefined ? { receipt: entry.receipt } : {}),
     }));
 }

@@ -38,13 +38,15 @@ A declarative YAML or JSON manifest defining reusable atomic checks:
 - `ast-grep`: runs `ast-grep scan --json=stream` with `config`, `rule`, or `inline_rules` and surfaces structured diagnostics.
 - `http-probe`: performs HTTPS-by-default HTTP checks (loopback allowed for local testing), manual redirect handling that strips credentials on cross-origin redirects, 1 MiB response cap, status/body/forbidden-marker assertions.
 - `mandate-verify`: pure WebCrypto verification of Mandate Spec v1 Tier 1 offline proofs (`mandate-proof@1` WebAuthn ES256 + monotonic delegation chains) and Tier 2 `MandateStamp` ES256 JWKS attestations.
+- `receipt-verify`: verifies stored `gate-receipt@v1`/`v2`/`v3` records (never accepting `gate-attestation@2` in place of a receipt) from either a zero-SaaS local JSON file/directory or a read-only `gates-contract/v1` HTTP receipt store (`GET /v1/gates/receipts?issue=<KEY>`), enforcing latest-receipt-wins ordering, inline evidence SHA-256 checks, bounded gzip `artifact.copy` verification, forged-mandate refusal, optional Tier-2 `MandateStamp` JWKS verification, and per-run listing caching.
 
 ## 3. `gates-policy@2` (`gates.yaml`)
 
-Maps repository context (`changedFiles`, `labels`, `surfaces`, `branch`) to required packs, individual checks, or Mandate scopes:
+Maps repository context (`changedFiles`, `labels`, `surfaces`, `branch`) to required packs, individual checks, Mandate scopes, or stored gate receipts:
 
 - Predicates inside `when` combine via logical **AND** (`paths`, `labels`, `surface`, `branches`); values inside an array combine via logical **OR** (with `!negation` support in globs).
-- Matched rules union their requirements, deduplicate by `check_id`, record sorted `rule_ids`, and execute checks in lexicographical `check_id` order.
+- Matched rules union their requirements, deduplicate by `check_id`, merge duplicate `receipt:<gate>` requirements monotonically (`allow_skipped: false` and `require_human_grant: true` dominate; conflicting sources fail closed), record sorted `rule_ids`, and execute checks in lexicographical `check_id` order.
+- Optional top-level `receipts:` sets shared defaults (`path` or `store_url`, `token_env`, `issue`, `jwks_path`) for `receipt:<gate>` rules; raw `token` literals are forbidden in YAML.
 - Unknown packs, unknown check IDs, duplicate YAML keys, or oversized manifests (> 256 KiB) fail closed.
 - Failed checks can only transition to `waived` when a cryptographically verified Mandate proof covering `mandate:gate:skip?gate=<check_id>` or `mandate:gate:waive_evidence?requirement=<check_id>` is supplied via `--waiver-proof`.
 
@@ -52,5 +54,5 @@ Maps repository context (`changedFiles`, `labels`, `surfaces`, `branch`) to requ
 
 `scripts/resolve-mode.sh` selects mode cleanly from env-passed action inputs (zero `${{ inputs.* }}` shell interpolation):
 
-- `v2` mode runs when `mode: v2`, or `pack` / `policy` is set, or `token` is empty and `gates.yaml` exists. It executes `node "$GITHUB_ACTION_PATH/dist/gates.mjs" eval` directly with zero `eris` install and zero network calls.
-- `v1` mode preserves the exact `scripts/install-eris.sh` + `eris gate ci` pipeline for existing callers passing `token`, failing closed if `token` is empty.
+- `v2` mode runs when `mode: v2`, or `pack` / `policy` is set, or `token` is empty and `gates.yaml` exists. It executes `node "$GITHUB_ACTION_PATH/dist/gates.mjs" eval` directly with zero `eris` install; when `policy` is paired with `token` (and no local `receipts` path is set), `scripts/run-v2.sh` passes `api-url` as the fallback hosted receipt-store URL so `receipt:<gate>` policies run directly in v2 mode.
+- `v1` mode preserves the exact `scripts/install-eris.sh` + `eris gate ci` pipeline for existing callers passing `token` without `pack`/`policy`, failing closed if `token` is empty.

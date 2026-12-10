@@ -55,6 +55,16 @@ if [ -n "${GATES_WAIVER_PROOF:-}" ]; then
   args+=(--waiver-proof "$GATES_WAIVER_PROOF")
 fi
 
+if [ -n "${GATES_ISSUE:-}" ]; then
+  args+=(--issue "$GATES_ISSUE")
+fi
+
+if [ -n "${GATES_RECEIPTS:-}" ]; then
+  args+=(--receipts "$GATES_RECEIPTS")
+elif [ -n "${GATES_RECEIPT_TOKEN:-}" ] && [ -n "${GATES_API_URL:-}" ] && [ -z "${GATES_RECEIPT_STORE_URL:-}" ]; then
+  export GATES_RECEIPT_STORE_URL="$GATES_API_URL"
+fi
+
 out_path="${GATES_ATTESTATIONS_OUT:-}"
 if [ -z "$out_path" ] && [ -n "${RUNNER_TEMP:-}" ]; then
   out_path="$RUNNER_TEMP/gate-attestations.json"

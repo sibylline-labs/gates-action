@@ -7,4 +7,5 @@ export * from "./mandate-crypto";
 export * from "./mandate-scope";
 export * from "./mandate-verify";
 export * from "./policy";
+export * from "./receipt";
 export * from "./redact";
