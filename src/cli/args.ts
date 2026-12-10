@@ -19,6 +19,9 @@ export interface EvalCliArgs {
   readonly onboardingUrl?: string;
   readonly mandateProofPath?: string;
   readonly waiverProofPath?: string;
+  readonly issue?: string;
+  readonly receiptsPath?: string;
+  readonly receiptStoreUrl?: string;
   readonly outPath?: string;
   readonly format: "text" | "json" | "github";
   readonly githubStepSummary?: string;
@@ -76,6 +79,9 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
   let onboardingUrl: string | undefined;
   let mandateProofPath: string | undefined;
   let waiverProofPath: string | undefined;
+  let issue: string | undefined;
+  let receiptsPath: string | undefined;
+  let receiptStoreUrl: string | undefined;
   let outPath: string | undefined;
   let format: "text" | "json" | "github" = "text";
   let githubStepSummary: string | undefined;
@@ -166,6 +172,24 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
         i = r.nextIndex;
         break;
       }
+      case "--issue": {
+        const r = takeValue(argv, i, flag, inline);
+        issue = r.value;
+        i = r.nextIndex;
+        break;
+      }
+      case "--receipts": {
+        const r = takeValue(argv, i, flag, inline);
+        receiptsPath = r.value;
+        i = r.nextIndex;
+        break;
+      }
+      case "--receipt-store": {
+        const r = takeValue(argv, i, flag, inline);
+        receiptStoreUrl = r.value;
+        i = r.nextIndex;
+        break;
+      }
       case "--out": {
         const r = takeValue(argv, i, flag, inline);
         outPath = r.value;
@@ -218,6 +242,9 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
     ...(onboardingUrl !== undefined ? { onboardingUrl } : {}),
     ...(mandateProofPath !== undefined ? { mandateProofPath } : {}),
     ...(waiverProofPath !== undefined ? { waiverProofPath } : {}),
+    ...(issue !== undefined ? { issue } : {}),
+    ...(receiptsPath !== undefined ? { receiptsPath } : {}),
+    ...(receiptStoreUrl !== undefined ? { receiptStoreUrl } : {}),
     ...(outPath !== undefined ? { outPath } : {}),
     ...(githubStepSummary !== undefined ? { githubStepSummary } : {}),
     ...(githubOutput !== undefined ? { githubOutput } : {}),

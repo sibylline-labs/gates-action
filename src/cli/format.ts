@@ -38,6 +38,9 @@ Options:
   --onboarding-url <url>       URL for launch-readiness/zero-flag-onboarding HTTP smoke probe
   --mandate-proof <file>       Path to mandate-proof@1 or MandateStamp JSON file
   --waiver-proof <file>        Path to Mandate proof waiving a failed check
+  --issue <key>                Issue key for stored gate-receipt checks (defaults to PR/branch key)
+  --receipts <path>            Local JSON file or directory of stored gate receipts
+  --receipt-store <url>        Base URL of a gates-contract/v1 receipt store (reads bearer from env)
   --out <file>                 Write canonical gate-attestation@2 JSON bundle to file
   --format <text|json|github>  Output format (default: text)
   --json                       Shorthand for --format json

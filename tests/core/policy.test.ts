@@ -100,4 +100,79 @@ rules:
       }),
     ).toThrow(/unknown check/);
   });
+
+  // admits: algorithmic: verifies receipt:<gate> shorthand, object options, policy receipts defaults, monotone merge across duplicate matched rules, conflicting-source refusal, and raw token refusal.
+  test("parses receipt requirements, merges duplicate matched rules monotonically, and rejects raw token or conflicting sources", () => {
+    const policy = parseGatesPolicyYaml(`
+schema: gates-policy@2
+receipts:
+  path: .gates/receipts.json
+  issue: ABC-123
+rules:
+  - id: workflow-spine
+    when: { always: true }
+    require:
+      - receipt:understand-scope
+      - receipt:plan-review
+      - receipt:final-gates
+  - id: strict-auth
+    when:
+      paths: ["src/auth/**"]
+    require:
+      - receipt: plan-review
+        allow_skipped: false
+        require_human_grant: true
+`);
+
+    expect(policy.receipts).toEqual({ path: ".gates/receipts.json", issue: "ABC-123" });
+    const resolved = evaluatePolicyRules(policy, new Map(), {
+      changedFiles: ["src/auth/token.ts"],
+      labels: [],
+      surfaces: [],
+    });
+
+    expect(resolved.map((r) => r.check_id)).toEqual([
+      "receipt/final-gates",
+      "receipt/plan-review",
+      "receipt/understand-scope",
+    ]);
+    const planReq = resolved.find((r) => r.check_id === "receipt/plan-review");
+    expect(planReq?.pack).toBe("policy-receipt@2");
+    expect(planReq?.rule_ids).toEqual(["strict-auth", "workflow-spine"]);
+    expect(planReq?.receipt?.allow_skipped).toBe(false);
+    expect(planReq?.receipt?.require_human_grant).toBe(true);
+
+    // Conflicting sources across matched rules fail closed
+    const conflicting = parseGatesPolicyYaml(`
+schema: gates-policy@2
+rules:
+  - id: r1
+    when: { always: true }
+    require:
+      - receipt: plan-review
+        receipt_path: a.json
+  - id: r2
+    when: { always: true }
+    require:
+      - receipt: plan-review
+        store_url: https://api.example.com
+`);
+    expect(() =>
+      evaluatePolicyRules(conflicting, new Map(), { changedFiles: [], labels: [], surfaces: [] }),
+    ).toThrow(/Conflicting/);
+
+    // Raw token literal forbidden in YAML
+    expect(() =>
+      parseGatesPolicyYaml(`
+schema: gates-policy@2
+receipts:
+  store_url: https://api.example.com
+  token: never-allow-raw-token
+rules:
+  - id: r1
+    when: { always: true }
+    require: ["receipt:final-gates"]
+`),
+    ).toThrow(/token_env/);
+  });
 });

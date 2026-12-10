@@ -7,8 +7,8 @@ Drop in a check pack (`launch-readiness@1`) or a declarative policy (`gates.yaml
 ## Three Orthogonal Primitives
 
 1. **Attestation (`gate-attestation@2`)** — deterministic, content-addressed (`evidence_sha`, `attestation_sha`) JSON record over secret-redacted evidence, with lossless compatibility for `gate-receipt@v3`.
-2. **Check Packs (`check-pack@1`)** — portable, declarative check bundles supporting `shell`, `ast-grep`, `http-probe`, and `mandate-verify` checks. Ships with the flagship `launch-readiness@1` pack built in.
-3. **Declarative Policy (`gates-policy@2` / `gates.yaml`)** — maps `when: { paths, labels, surface, branches, always }` rules to required packs, checks, or cryptographic Mandate scopes (`mandate:<scope>`).
+2. **Check Packs (`check-pack@1`)** — portable, declarative check bundles supporting `shell`, `ast-grep`, `http-probe`, `mandate-verify`, and `receipt-verify` checks. Ships with the flagship `launch-readiness@1` pack built in.
+3. **Declarative Policy (`gates-policy@2` / `gates.yaml`)** — maps `when: { paths, labels, surface, branches, always }` rules to required packs, checks, cryptographic Mandate scopes (`mandate:<scope>`), or stored gate receipts (`receipt:<gate>`).
 
 ## Quickstart (Zero-SaaS v2)
 
@@ -53,6 +53,9 @@ gates eval --pack launch-readiness@1
 
 # Evaluate a gates.yaml policy and emit deterministic gate-attestation@2 JSON
 gates eval --policy gates.yaml --format json --out attestations.json
+
+# Evaluate stored gate-receipt requirements offline from a local JSON file or directory
+gates eval --policy gates.yaml --issue ABC-123 --receipts .gates/receipts.json
 
 # Verify content-addressed digests on a recorded attestation bundle
 gates verify-attestation attestations.json
@@ -129,6 +132,8 @@ jobs:
 | `onboarding-url` | no | `""` | Optional URL for `launch-readiness/zero-flag-onboarding`. |
 | `mandate-proof` | no | `""` | Optional path to a `mandate-proof@1` or `MandateStamp` JSON file. |
 | `waiver-proof` | no | `""` | Optional path to a verified Mandate proof waiving a failed check. |
+| `receipts` | no | `""` | Optional path to a local JSON file or directory of stored gate receipts. |
+| `issue` | no | `""` | Optional issue key for receipt checks (defaults to PR branch/title or git branch). |
 | `base-ref` | no | `""` | Optional git base ref for policy path-rule diff matching. |
 | `labels` | no | `""` | Comma-separated PR labels for policy matching. |
 | `surface` | no | `""` | Comma-separated surface tags for policy matching. |
@@ -141,12 +146,12 @@ jobs:
 | `attestations-path` | File path of the emitted `gate-attestation@2` bundle. |
 | `attestations-sha` | Content-addressed SHA-256 of the canonical attestation bundle. |
 
-### v1 Inputs (Hosted `eris gate ci`)
+### Hosted Inputs (v1 `eris gate ci` & v2 Hosted Receipt Store)
 
 | Input | Required | Default | Description |
 | --- | --- | --- | --- |
-| `token` | v1 only | `""` | Gates service token with `gates:read` scope (passed via `ERIS_YAKS_TOKEN` env). |
-| `api-url` | no | `https://api.sibylline.group` | Base URL of the Gates API. |
+| `token` | v1 only | `""` | Gates service token with `gates:read` scope (used in v1 mode, and in v2 mode when a policy requires hosted gate receipts). |
+| `api-url` | no | `https://api.sibylline.group` | Base URL of the Gates API (v1 mode, and v2 hosted receipt fallback when `token` is set). |
 | `eris-version` | no | `""` | `eris` release tag to install (empty installs latest). |
 | `eris-repository` | no | `sibylline-labs/eris` | GitHub repository carrying `eris` releases. |
 | `eris-token` | no | `${{ github.token }}` | Token used to read releases of `eris-repository`. |

@@ -137,6 +137,9 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
       ...(parsed.onboardingUrl !== undefined ? { onboardingUrl: parsed.onboardingUrl } : {}),
       ...(parsed.mandateProofPath !== undefined ? { mandateProofPath: parsed.mandateProofPath } : {}),
       ...(parsed.waiverProofPath !== undefined ? { waiverProofPath: parsed.waiverProofPath } : {}),
+      ...(parsed.issue !== undefined ? { issue: parsed.issue } : {}),
+      ...(parsed.receiptsPath !== undefined ? { receiptsPath: parsed.receiptsPath } : {}),
+      ...(parsed.receiptStoreUrl !== undefined ? { receiptStoreUrl: parsed.receiptStoreUrl } : {}),
     });
 
     const jsonText = `${JSON.stringify(bundle, null, 2)}\n`;

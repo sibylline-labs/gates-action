@@ -35,6 +35,14 @@ inputs:
     description: Optional path to a Mandate proof waiving a failed check.
     required: false
     default: ""
+  receipts:
+    description: Optional path to a local JSON file or directory of stored gate receipts (v2 mode).
+    required: false
+    default: ""
+  issue:
+    description: Optional issue key for receipt requirements in v2 mode (defaults to PR branch/title or git branch).
+    required: false
+    default: ""
   base-ref:
     description: Optional git base ref for policy path-rule diff matching.
     required: false
@@ -48,13 +56,13 @@ inputs:
     required: false
     default: ""
 
-  # --- v1 Hosted Gates (eris gate ci) inputs — preserved for backwards compatibility ---
+  # --- v1 Hosted Gates (eris gate ci) & v2 Hosted Receipt Store inputs ---
   token:
-    description: A Gates service token with the gates:read scope (required in v1 mode; unused in zero-SaaS v2 mode).
+    description: A Gates service token with the gates:read scope (required in v1 mode; optional in v2 mode for hosted receipt checks).
     required: false
     default: ""
   api-url:
-    description: Base URL of the Gates API (v1 mode).
+    description: Base URL of the Gates API (v1 mode, and v2 hosted receipt fallback when token is set).
     required: false
     default: https://api.sibylline.group
   eris-version:
@@ -129,6 +137,10 @@ runs:
         GATES_ONBOARDING_URL: ${{ inputs.onboarding-url }}
         GATES_MANDATE_PROOF: ${{ inputs.mandate-proof }}
         GATES_WAIVER_PROOF: ${{ inputs.waiver-proof }}
+        GATES_RECEIPTS: ${{ inputs.receipts }}
+        GATES_ISSUE: ${{ inputs.issue }}
+        GATES_RECEIPT_TOKEN: ${{ inputs.token }}
+        GATES_API_URL: ${{ inputs.api-url }}
         GATES_BASE_REF: ${{ inputs.base-ref }}
         GATES_LABELS: ${{ inputs.labels }}
         GATES_SURFACE: ${{ inputs.surface }}

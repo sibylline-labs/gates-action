@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 
 // admits: boundary-io: proves bundled dist/gates.mjs runs natively under Node >= 20 with zero Bun runtime or node_modules installation.
 test("bundled dist/gates.mjs runs natively on Node >= 20", () => {
@@ -54,6 +56,56 @@ test("bundled dist/gates.mjs runs natively on Node >= 20", () => {
     });
     assert.equal(verify.status, 0, verify.stderr || verify.stdout);
     assert.match(verify.stdout, /^PASS/);
+
+    // Verify stored receipt policy evaluation (with gzip artifact.copy) natively on Node >= 20
+    const receiptPolicy = join(dir, "gates.yaml");
+    const receiptFile = join(dir, "receipts.json");
+    const body = Buffer.from("# Node Smoke Scope\n");
+    const bodySha = createHash("sha256").update(body).digest("hex");
+    writeFileSync(
+      receiptPolicy,
+      "schema: gates-policy@2\nrules:\n  - id: wf\n    when: { always: true }\n    require:\n      - receipt:understand-scope\n",
+    );
+    writeFileSync(
+      receiptFile,
+      JSON.stringify({
+        schema: "gate-receipt@v2",
+        gate: "understand-scope",
+        issue: "ABC-20",
+        verdict: "PASS",
+        actor: "node-smoke",
+        recorded_at: "2026-12-10T00:00:00.000Z",
+        artifact: {
+          _tag: "file",
+          path: "scope.md",
+          sha256: bodySha,
+          copy: { encoding: "gzip+base64", content: gzipSync(body).toString("base64"), bytes: body.byteLength },
+        },
+        evidence: [],
+      }),
+    );
+    const receiptEval = spawnSync(
+      process.execPath,
+      [
+        "dist/gates.mjs",
+        "eval",
+        "--cwd",
+        dir,
+        "--policy",
+        "gates.yaml",
+        "--issue",
+        "ABC-20",
+        "--receipts",
+        "receipts.json",
+        "--format",
+        "json",
+      ],
+      { cwd: process.cwd(), encoding: "utf8" },
+    );
+    assert.equal(receiptEval.status, 0, receiptEval.stderr || receiptEval.stdout);
+    const receiptBundle = JSON.parse(receiptEval.stdout);
+    assert.equal(receiptBundle.verdict, "pass");
+    assert.equal(receiptBundle.attestations[0].check_id, "receipt/understand-scope");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

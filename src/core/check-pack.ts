@@ -1,12 +1,13 @@
 /**
  * `check-pack@1` schema, strict YAML/JSON parser, and validator.
  *
- * Supports four declarative check kinds (`shell`, `ast-grep`, `http-probe`,
- * `mandate-verify`) plus built-in pack checks (`builtin`).
+ * Supports five declarative check kinds (`shell`, `ast-grep`, `http-probe`,
+ * `mandate-verify`, `receipt-verify`) plus built-in pack checks (`builtin`).
  */
 
 import { parseDocument } from "yaml";
 import { GatesError } from "./errors";
+import { GATE_NAME_RE, validateReceiptOptions, type ReceiptSharedOptions } from "./receipt-config";
 
 export const CHECK_PACK_SCHEMA = "check-pack@1" as const;
 export const PACK_MAX_BYTES = 256 * 1024;
@@ -59,6 +60,11 @@ export interface MandateVerifyCheckDefinition extends BaseCheckDefinition {
   readonly expected_issuer?: string;
 }
 
+export interface ReceiptVerifyCheckDefinition extends BaseCheckDefinition, ReceiptSharedOptions {
+  readonly kind: "receipt-verify";
+  readonly gate: string;
+}
+
 export interface BuiltinCheckDefinition extends BaseCheckDefinition {
   readonly kind: "builtin";
   readonly handler: string;
@@ -70,6 +76,7 @@ export type CheckDefinition =
   | AstGrepCheckDefinition
   | HttpProbeCheckDefinition
   | MandateVerifyCheckDefinition
+  | ReceiptVerifyCheckDefinition
   | BuiltinCheckDefinition;
 
 export interface CheckPackV1 {
@@ -227,6 +234,14 @@ function validateCheck(raw: unknown, idx: number): CheckDefinition {
         ...(expected_issuer !== undefined ? { expected_issuer } : {}),
       };
     }
+    case "receipt-verify": {
+      const gate = optString(raw, "gate", ctx);
+      if (gate === undefined || !GATE_NAME_RE.test(gate)) {
+        throw new GatesError("pack_invalid", `${ctx} (receipt-verify) requires a kebab-case gate slug`);
+      }
+      const opts = validateReceiptOptions(raw, ctx, "pack_invalid", ["id", "kind", "gate", "description", "timeout_ms"]);
+      return { ...base, kind: "receipt-verify", gate, ...opts };
+    }
     case "builtin": {
       const handler = optString(raw, "handler", ctx);
       if (handler === undefined) throw new GatesError("pack_invalid", `${ctx} (builtin) requires handler`);
@@ -234,7 +249,7 @@ function validateCheck(raw: unknown, idx: number): CheckDefinition {
       return { ...base, kind: "builtin", handler, ...(defaults !== undefined ? { defaults } : {}) };
     }
     default:
-      throw new GatesError("pack_invalid", `${ctx}.kind must be shell, ast-grep, http-probe, mandate-verify, or builtin`);
+      throw new GatesError("pack_invalid", `${ctx}.kind must be shell, ast-grep, http-probe, mandate-verify, receipt-verify, or builtin`);
   }
 }
 

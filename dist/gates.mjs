@@ -6946,8 +6946,8 @@ var require_public_api = __commonJS(function(exports) {
 });
 
 // src/cli/main.ts
-import { appendFileSync, existsSync as existsSync9, mkdirSync as mkdirSync2, readFileSync as readFileSync7, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname, resolve as resolve8 } from "node:path";
+import { appendFileSync, existsSync as existsSync11, mkdirSync as mkdirSync2, readFileSync as readFileSync9, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname, resolve as resolve9 } from "node:path";
 
 // src/core/canonical.ts
 var textEncoder = new TextEncoder;
@@ -7376,12 +7376,168 @@ var $stringify = publicApi.stringify;
 var $visit = visit.visit;
 var $visitAsync = visit.visitAsync;
 
+// src/core/receipt-config.ts
+var GATE_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+var ISSUE_KEY_RE = /^[A-Z][A-Z0-9]*-[0-9]+$/;
+var REF_KEY_RE = /(?:^|\/)([a-z]{2,5}-[0-9]+)(?:-|$)/i;
+var TITLE_KEY_RE = /\b([A-Z]{2,5}-[0-9]+)\b/;
+var isRecord2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function optStr(obj, key, ctx, code) {
+  const v = obj[key];
+  if (v === undefined)
+    return;
+  if (typeof v !== "string" || v.length === 0)
+    throw new GatesError(code, `${ctx}.${key} must be a non-empty string`);
+  return v;
+}
+function optBool(obj, key, ctx, code) {
+  const v = obj[key];
+  if (v === undefined)
+    return;
+  if (typeof v !== "boolean")
+    throw new GatesError(code, `${ctx}.${key} must be a boolean`);
+  return v;
+}
+function validateReceiptOptions(raw, ctx, code, extraAllowed) {
+  if (raw.token !== undefined) {
+    throw new GatesError(code, `${ctx}.token is forbidden in YAML; use token_env instead`);
+  }
+  const allowed = new Set([
+    "issue",
+    "receipt_path",
+    "store_url",
+    "token_env",
+    "jwks_path",
+    "expected_org_id",
+    "expected_issuer",
+    "allow_skipped",
+    "require_human_grant",
+    "allow_insecure_http",
+    ...extraAllowed
+  ]);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key))
+      throw new GatesError(code, `${ctx} has unknown field "${key}"`);
+  }
+  const issue = optStr(raw, "issue", ctx, code);
+  if (issue !== undefined && !ISSUE_KEY_RE.test(issue)) {
+    throw new GatesError(code, `${ctx}.issue must be an issue key (e.g. ABC-123)`);
+  }
+  const receipt_path = optStr(raw, "receipt_path", ctx, code);
+  const store_url = optStr(raw, "store_url", ctx, code);
+  if (receipt_path !== undefined && store_url !== undefined) {
+    throw new GatesError(code, `${ctx} cannot specify both receipt_path and store_url`);
+  }
+  const token_env = optStr(raw, "token_env", ctx, code);
+  const jwks_path = optStr(raw, "jwks_path", ctx, code);
+  const expected_org_id = optStr(raw, "expected_org_id", ctx, code);
+  const expected_issuer = optStr(raw, "expected_issuer", ctx, code);
+  const allow_skipped = optBool(raw, "allow_skipped", ctx, code);
+  const require_human_grant = optBool(raw, "require_human_grant", ctx, code);
+  const allow_insecure_http = optBool(raw, "allow_insecure_http", ctx, code);
+  return {
+    ...issue !== undefined ? { issue } : {},
+    ...receipt_path !== undefined ? { receipt_path } : {},
+    ...store_url !== undefined ? { store_url } : {},
+    ...token_env !== undefined ? { token_env } : {},
+    ...jwks_path !== undefined ? { jwks_path } : {},
+    ...expected_org_id !== undefined ? { expected_org_id } : {},
+    ...expected_issuer !== undefined ? { expected_issuer } : {},
+    ...allow_skipped !== undefined ? { allow_skipped } : {},
+    ...require_human_grant !== undefined ? { require_human_grant } : {},
+    ...allow_insecure_http !== undefined ? { allow_insecure_http } : {}
+  };
+}
+function validatePolicyReceiptsConfig(raw) {
+  if (!isRecord2(raw))
+    throw new GatesError("policy_invalid", "receipts must be an object");
+  if (raw.token !== undefined)
+    throw new GatesError("policy_invalid", "receipts.token is forbidden in YAML; use token_env instead");
+  const allowed = new Set(["issue", "path", "store_url", "token_env", "jwks_path", "expected_org_id", "expected_issuer", "allow_insecure_http"]);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key))
+      throw new GatesError("policy_invalid", `receipts has unknown field "${key}"`);
+  }
+  const issue = optStr(raw, "issue", "receipts", "policy_invalid");
+  if (issue !== undefined && !ISSUE_KEY_RE.test(issue))
+    throw new GatesError("policy_invalid", "receipts.issue must be an issue key");
+  const path = optStr(raw, "path", "receipts", "policy_invalid");
+  const store_url = optStr(raw, "store_url", "receipts", "policy_invalid");
+  if (path !== undefined && store_url !== undefined)
+    throw new GatesError("policy_invalid", "receipts cannot specify both path and store_url");
+  const token_env = optStr(raw, "token_env", "receipts", "policy_invalid");
+  const jwks_path = optStr(raw, "jwks_path", "receipts", "policy_invalid");
+  const expected_org_id = optStr(raw, "expected_org_id", "receipts", "policy_invalid");
+  const expected_issuer = optStr(raw, "expected_issuer", "receipts", "policy_invalid");
+  const allow_insecure_http = optBool(raw, "allow_insecure_http", "receipts", "policy_invalid");
+  return {
+    ...issue !== undefined ? { issue } : {},
+    ...path !== undefined ? { path } : {},
+    ...store_url !== undefined ? { store_url } : {},
+    ...token_env !== undefined ? { token_env } : {},
+    ...jwks_path !== undefined ? { jwks_path } : {},
+    ...expected_org_id !== undefined ? { expected_org_id } : {},
+    ...expected_issuer !== undefined ? { expected_issuer } : {},
+    ...allow_insecure_http !== undefined ? { allow_insecure_http } : {}
+  };
+}
+function mergeReceiptOptions(a, b) {
+  const pickSame = (k) => {
+    if (a[k] !== undefined && b[k] !== undefined && a[k] !== b[k]) {
+      throw new GatesError("policy_invalid", `Conflicting ${k} across matched rules for receipt:${a.gate}`);
+    }
+    return a[k] ?? b[k];
+  };
+  const receipt_path = pickSame("receipt_path");
+  const store_url = pickSame("store_url");
+  if (receipt_path !== undefined && store_url !== undefined) {
+    throw new GatesError("policy_invalid", `Conflicting receipt_path and store_url across matched rules for receipt:${a.gate}`);
+  }
+  const allow_skipped = a.allow_skipped === false || b.allow_skipped === false ? false : a.allow_skipped ?? b.allow_skipped;
+  const require_human_grant = a.require_human_grant === true || b.require_human_grant === true ? true : a.require_human_grant ?? b.require_human_grant;
+  const allow_insecure_http = a.allow_insecure_http === false || b.allow_insecure_http === false ? false : a.allow_insecure_http ?? b.allow_insecure_http;
+  const issue = pickSame("issue");
+  const token_env = pickSame("token_env");
+  const jwks_path = pickSame("jwks_path");
+  const expected_org_id = pickSame("expected_org_id");
+  const expected_issuer = pickSame("expected_issuer");
+  return {
+    ...a,
+    ...issue !== undefined ? { issue } : {},
+    ...receipt_path !== undefined ? { receipt_path } : {},
+    ...store_url !== undefined ? { store_url } : {},
+    ...token_env !== undefined ? { token_env } : {},
+    ...jwks_path !== undefined ? { jwks_path } : {},
+    ...expected_org_id !== undefined ? { expected_org_id } : {},
+    ...expected_issuer !== undefined ? { expected_issuer } : {},
+    ...allow_skipped !== undefined ? { allow_skipped } : {},
+    ...require_human_grant !== undefined ? { require_human_grant } : {},
+    ...allow_insecure_http !== undefined ? { allow_insecure_http } : {}
+  };
+}
+function extractIssueKeyFromText(ref, title) {
+  if (ref !== undefined) {
+    const m = REF_KEY_RE.exec(ref);
+    if (m !== null)
+      return { key: m[1].toUpperCase(), from: "ref" };
+  }
+  if (title !== undefined) {
+    const m = TITLE_KEY_RE.exec(title);
+    if (m !== null)
+      return { key: m[1], from: "title" };
+  }
+  return { key: null, from: "none" };
+}
+function isHumanGrant(authorized) {
+  return typeof authorized === "string" && authorized.trim().length > 0 && !authorized.startsWith("doctrine:") && !authorized.startsWith("repo:");
+}
+
 // src/core/check-pack.ts
 var CHECK_PACK_SCHEMA = "check-pack@1";
 var PACK_MAX_BYTES = 256 * 1024;
 var PACK_REF_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9][0-9]*$/;
 var CHECK_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
-var isRecord2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function optString(obj, key, ctx) {
   const v = obj[key];
   if (v === undefined)
@@ -7413,7 +7569,7 @@ function optStringRecord(obj, key, ctx) {
   const v = obj[key];
   if (v === undefined)
     return;
-  if (!isRecord2(v))
+  if (!isRecord3(v))
     throw new GatesError("pack_invalid", `${ctx}.${key} must be a string map`);
   const out = {};
   for (const [k, val] of Object.entries(v)) {
@@ -7425,7 +7581,7 @@ function optStringRecord(obj, key, ctx) {
 }
 function validateCheck(raw, idx) {
   const ctx = `checks[${idx}]`;
-  if (!isRecord2(raw))
+  if (!isRecord3(raw))
     throw new GatesError("pack_invalid", `${ctx} must be an object`);
   const id = optString(raw, "id", ctx);
   if (id === undefined || !CHECK_ID_RE.test(id)) {
@@ -7532,19 +7688,27 @@ function validateCheck(raw, idx) {
         ...expected_issuer !== undefined ? { expected_issuer } : {}
       };
     }
+    case "receipt-verify": {
+      const gate = optString(raw, "gate", ctx);
+      if (gate === undefined || !GATE_NAME_RE.test(gate)) {
+        throw new GatesError("pack_invalid", `${ctx} (receipt-verify) requires a kebab-case gate slug`);
+      }
+      const opts = validateReceiptOptions(raw, ctx, "pack_invalid", ["id", "kind", "gate", "description", "timeout_ms"]);
+      return { ...base, kind: "receipt-verify", gate, ...opts };
+    }
     case "builtin": {
       const handler = optString(raw, "handler", ctx);
       if (handler === undefined)
         throw new GatesError("pack_invalid", `${ctx} (builtin) requires handler`);
-      const defaults = raw.defaults !== undefined && isRecord2(raw.defaults) ? raw.defaults : undefined;
+      const defaults = raw.defaults !== undefined && isRecord3(raw.defaults) ? raw.defaults : undefined;
       return { ...base, kind: "builtin", handler, ...defaults !== undefined ? { defaults } : {} };
     }
     default:
-      throw new GatesError("pack_invalid", `${ctx}.kind must be shell, ast-grep, http-probe, mandate-verify, or builtin`);
+      throw new GatesError("pack_invalid", `${ctx}.kind must be shell, ast-grep, http-probe, mandate-verify, receipt-verify, or builtin`);
   }
 }
 function validateCheckPack(raw) {
-  if (!isRecord2(raw))
+  if (!isRecord3(raw))
     throw new GatesError("pack_invalid", "Check pack root must be an object");
   if (raw.schema !== CHECK_PACK_SCHEMA) {
     throw new GatesError("pack_invalid", `Expected schema "${CHECK_PACK_SCHEMA}"`);
@@ -7728,13 +7892,13 @@ async function resolveGitContext(options) {
 // src/packs/launch-readiness/package-discovery.ts
 import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync, statSync as statSync2 } from "node:fs";
 import { basename, join as join2, resolve } from "node:path";
-var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseBins(raw) {
   const bins = {};
   if (typeof raw.bin === "string" && raw.bin.length > 0 && typeof raw.name === "string") {
     const shortName = raw.name.includes("/") ? raw.name.split("/").pop() : raw.name;
     bins[shortName] = raw.bin;
-  } else if (isRecord3(raw.bin)) {
+  } else if (isRecord4(raw.bin)) {
     for (const [k, v] of Object.entries(raw.bin)) {
       if (typeof v === "string" && v.length > 0)
         bins[k] = v;
@@ -7752,17 +7916,17 @@ function readPackageAt(dir) {
   } catch {
     return null;
   }
-  if (!isRecord3(raw) || typeof raw.name !== "string")
+  if (!isRecord4(raw) || typeof raw.name !== "string")
     return null;
   const deps = {};
-  if (isRecord3(raw.dependencies)) {
+  if (isRecord4(raw.dependencies)) {
     for (const [k, v] of Object.entries(raw.dependencies)) {
       if (typeof v === "string")
         deps[k] = v;
     }
   }
   const engines = {};
-  if (isRecord3(raw.engines)) {
+  if (isRecord4(raw.engines)) {
     for (const [k, v] of Object.entries(raw.engines)) {
       if (typeof v === "string")
         engines[k] = v;
@@ -7777,7 +7941,7 @@ function readPackageAt(dir) {
   };
 }
 function workspaceCandidateDirs(rootDir, workspaces) {
-  const patterns = Array.isArray(workspaces) ? workspaces.filter((x) => typeof x === "string") : isRecord3(workspaces) && Array.isArray(workspaces.packages) ? workspaces.packages.filter((x) => typeof x === "string") : [];
+  const patterns = Array.isArray(workspaces) ? workspaces.filter((x) => typeof x === "string") : isRecord4(workspaces) && Array.isArray(workspaces.packages) ? workspaces.packages.filter((x) => typeof x === "string") : [];
   const dirs = [];
   for (const pat of patterns) {
     if (pat.endsWith("/*")) {
@@ -9005,8 +9169,8 @@ async function runBuiltinCheck(handler, config, ctx) {
 }
 
 // src/runner/evaluate.ts
-import { existsSync as existsSync8, readFileSync as readFileSync6 } from "node:fs";
-import { resolve as resolve7 } from "node:path";
+import { existsSync as existsSync10, readFileSync as readFileSync8 } from "node:fs";
+import { resolve as resolve8 } from "node:path";
 
 // src/core/glob.ts
 var REGEX_SPECIAL = /[.+^$()|[\]\\]/g;
@@ -9086,7 +9250,7 @@ function matchesGlobList(patterns, candidate) {
 // src/core/policy.ts
 var GATES_POLICY_SCHEMA = "gates-policy@2";
 var POLICY_MAX_BYTES = 256 * 1024;
-var isRecord4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var RULE_ID_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
 function readStringArray(raw, ctx) {
   if (!Array.isArray(raw) || raw.some((x) => typeof x !== "string" || x.length === 0)) {
@@ -9096,18 +9260,21 @@ function readStringArray(raw, ctx) {
 }
 function parseRequirement(raw, ctx) {
   if (typeof raw === "string") {
-    if (raw.startsWith("mandate:")) {
+    if (raw.startsWith("mandate:"))
       return { kind: "mandate", scope: raw };
+    if (raw.startsWith("receipt:")) {
+      const gate = raw.slice("receipt:".length);
+      if (!GATE_NAME_RE.test(gate))
+        throw new GatesError("policy_invalid", `${ctx} receipt gate must be a kebab-case slug`);
+      return { kind: "receipt", gate };
     }
-    if (PACK_REF_RE.test(raw)) {
+    if (PACK_REF_RE.test(raw))
       return { kind: "pack", pack: raw };
-    }
-    if (CHECK_ID_RE.test(raw)) {
+    if (CHECK_ID_RE.test(raw))
       return { kind: "check", check: raw };
-    }
-    throw new GatesError("policy_invalid", `${ctx} must be a pack@major, pack/check, or mandate:<scope>`);
+    throw new GatesError("policy_invalid", `${ctx} must be a pack@major, pack/check, mandate:<scope>, or receipt:<gate>`);
   }
-  if (!isRecord4(raw)) {
+  if (!isRecord5(raw)) {
     throw new GatesError("policy_invalid", `${ctx} must be a string or requirement object`);
   }
   if (typeof raw.check === "string" && CHECK_ID_RE.test(raw.check)) {
@@ -9115,6 +9282,12 @@ function parseRequirement(raw, ctx) {
   }
   if (typeof raw.pack === "string" && PACK_REF_RE.test(raw.pack)) {
     return { kind: "pack", pack: raw.pack };
+  }
+  if (typeof raw.receipt === "string") {
+    if (!GATE_NAME_RE.test(raw.receipt))
+      throw new GatesError("policy_invalid", `${ctx}.receipt must be a kebab-case gate slug`);
+    const opts = validateReceiptOptions(raw, ctx, "policy_invalid", ["receipt"]);
+    return { kind: "receipt", gate: raw.receipt, ...opts };
   }
   if (typeof raw.mandate === "string" && raw.mandate.startsWith("mandate:")) {
     return {
@@ -9127,12 +9300,12 @@ function parseRequirement(raw, ctx) {
       ...typeof raw.expected_origin === "string" ? { expected_origin: raw.expected_origin } : {}
     };
   }
-  throw new GatesError("policy_invalid", `${ctx} requirement object must specify pack, check, or mandate`);
+  throw new GatesError("policy_invalid", `${ctx} requirement object must specify pack, check, mandate, or receipt`);
 }
 function parseWhen(raw, ctx) {
   if (raw === undefined)
     return { always: true };
-  if (!isRecord4(raw))
+  if (!isRecord5(raw))
     throw new GatesError("policy_invalid", `${ctx}.when must be an object`);
   const allowed = new Set(["paths", "labels", "surface", "branches", "always"]);
   for (const key of Object.keys(raw)) {
@@ -9152,7 +9325,7 @@ function parseWhen(raw, ctx) {
   };
 }
 function validateGatesPolicy(raw) {
-  if (!isRecord4(raw))
+  if (!isRecord5(raw))
     throw new GatesError("policy_invalid", "Policy root must be an object");
   if (raw.schema !== GATES_POLICY_SCHEMA) {
     throw new GatesError("policy_invalid", `Expected schema "${GATES_POLICY_SCHEMA}"`);
@@ -9160,22 +9333,23 @@ function validateGatesPolicy(raw) {
   const packs = raw.packs === undefined ? [] : readStringArray(raw.packs, "packs");
   const config = {};
   if (raw.config !== undefined) {
-    if (!isRecord4(raw.config))
+    if (!isRecord5(raw.config))
       throw new GatesError("policy_invalid", "config must be a map of check_id -> object");
     for (const [k, v] of Object.entries(raw.config)) {
-      if (!CHECK_ID_RE.test(k) || !isRecord4(v)) {
+      if (!CHECK_ID_RE.test(k) || !isRecord5(v)) {
         throw new GatesError("policy_invalid", `config["${k}"] must key a valid check id to an object`);
       }
       config[k] = v;
     }
   }
+  const receipts = raw.receipts !== undefined ? validatePolicyReceiptsConfig(raw.receipts) : undefined;
   if (!Array.isArray(raw.rules) || raw.rules.length === 0) {
     throw new GatesError("policy_invalid", "rules must be a non-empty array");
   }
   const seenIds = new Set;
   const rules = raw.rules.map((item, idx) => {
     const ctx = `rules[${idx}]`;
-    if (!isRecord4(item))
+    if (!isRecord5(item))
       throw new GatesError("policy_invalid", `${ctx} must be an object`);
     if (typeof item.id !== "string" || !RULE_ID_RE.test(item.id)) {
       throw new GatesError("policy_invalid", `${ctx}.id must be a non-empty kebab-case identifier`);
@@ -9191,7 +9365,7 @@ function validateGatesPolicy(raw) {
     const require2 = item.require.map((req, rIdx) => parseRequirement(req, `${ctx}.require[${rIdx}]`));
     return { id: item.id, when, require: require2 };
   });
-  return { schema: GATES_POLICY_SCHEMA, packs, config, rules };
+  return { schema: GATES_POLICY_SCHEMA, packs, config, ...receipts !== undefined ? { receipts } : {}, rules };
 }
 function parseGatesPolicyYaml(source) {
   if (new TextEncoder().encode(source).byteLength > POLICY_MAX_BYTES) {
@@ -9237,12 +9411,15 @@ function evaluatePolicyRules(policy, packs, ctx) {
     }
   }
   const acc = new Map;
-  const add = (checkId, pack, ruleId, mandate) => {
+  const add = (checkId, pack, ruleId, mandate, receipt) => {
     const existing = acc.get(checkId);
     if (existing !== undefined) {
       existing.rules.add(ruleId);
+      if (receipt !== undefined) {
+        existing.receipt = existing.receipt !== undefined ? mergeReceiptOptions(existing.receipt, receipt) : receipt;
+      }
     } else {
-      acc.set(checkId, { pack, rules: new Set([ruleId]), ...mandate !== undefined ? { mandate } : {} });
+      acc.set(checkId, { pack, rules: new Set([ruleId]), ...mandate !== undefined ? { mandate } : {}, ...receipt !== undefined ? { receipt } : {} });
     }
   };
   for (const rule of policy.rules) {
@@ -9251,20 +9428,19 @@ function evaluatePolicyRules(policy, packs, ctx) {
     for (const req of rule.require) {
       if (req.kind === "pack") {
         const pack = packs.get(req.pack);
-        if (pack === undefined) {
+        if (pack === undefined)
           throw new GatesError("unknown_pack", `Policy rule "${rule.id}" requires unknown pack "${req.pack}"`);
-        }
         for (const check of pack.checks)
           add(check.id, pack.pack, rule.id);
       } else if (req.kind === "check") {
         const ownerPack = checkToPack.get(req.check);
-        if (ownerPack === undefined) {
+        if (ownerPack === undefined)
           throw new GatesError("unknown_check", `Policy rule "${rule.id}" requires unknown check "${req.check}"`);
-        }
         add(req.check, ownerPack, rule.id);
+      } else if (req.kind === "receipt") {
+        add(`receipt/${req.gate}`, "policy-receipt@2", rule.id, undefined, req);
       } else {
-        const checkId = `mandate/${rule.id}`;
-        add(checkId, "policy-mandate@2", rule.id, req);
+        add(`mandate/${rule.id}`, "policy-mandate@2", rule.id, req);
       }
     }
   }
@@ -9272,7 +9448,8 @@ function evaluatePolicyRules(policy, packs, ctx) {
     check_id,
     pack: entry.pack,
     rule_ids: [...entry.rules].sort(),
-    ...entry.mandate !== undefined ? { mandate: entry.mandate } : {}
+    ...entry.mandate !== undefined ? { mandate: entry.mandate } : {},
+    ...entry.receipt !== undefined ? { receipt: entry.receipt } : {}
   }));
 }
 
@@ -9350,7 +9527,7 @@ import { resolve as resolve5 } from "node:path";
 
 // src/core/mandate-crypto.ts
 var MAX_JWS_LENGTH = 8192;
-var isRecord5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord6 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isAllZero = (bytes) => bytes.every((b) => b === 0);
 function readDerInteger(der, offset) {
   if (offset + 2 > der.length || der[offset] !== 2)
@@ -9397,7 +9574,7 @@ function derToP1363(sig, allowRawP1363 = true) {
   return out;
 }
 function normalizeP256PublicJwk(raw) {
-  if (!isRecord5(raw) || raw.kty !== "EC" || raw.crv !== "P-256")
+  if (!isRecord6(raw) || raw.kty !== "EC" || raw.crv !== "P-256")
     return null;
   if (raw.d !== undefined)
     return null;
@@ -9445,7 +9622,7 @@ function parseCompactJws(raw, maxLength = MAX_JWS_LENGTH) {
   } catch {
     return null;
   }
-  if (!isRecord5(header) || !isRecord5(payload) || typeof header.alg !== "string")
+  if (!isRecord6(header) || !isRecord6(payload) || typeof header.alg !== "string")
     return null;
   if (header.typ !== undefined && typeof header.typ !== "string")
     return null;
@@ -9502,7 +9679,7 @@ async function verifyWebAuthnAssertion(assertion, publicKeyJwk, options) {
   } catch {
     return { ok: false, code: "invalid_client_data", detail: "Malformed clientDataJSON" };
   }
-  if (!isRecord5(cd) || cd.type !== "webauthn.get") {
+  if (!isRecord6(cd) || cd.type !== "webauthn.get") {
     return { ok: false, code: "invalid_client_data_type", detail: "Expected clientData.type=webauthn.get" };
   }
   if (cd.challenge !== options.expectedChallenge) {
@@ -9671,15 +9848,15 @@ function findCoveringMandateScope(parentScopes, requiredScope) {
 // src/core/mandate-verify.ts
 var MANDATE_OFFLINE_PROOF_VERSION = "mandate-proof@1";
 var MANDATE_LINK_TYP = "mandate-link+jws";
-var isRecord6 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord7 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isNonNegInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 async function verifyMandateOfflineProof(proof, options = {}) {
-  if (!isRecord6(proof) || proof.version !== MANDATE_OFFLINE_PROOF_VERSION) {
+  if (!isRecord7(proof) || proof.version !== MANDATE_OFFLINE_PROOF_VERSION) {
     return { ok: false, code: "invalid_format", detail: `Expected version "${MANDATE_OFFLINE_PROOF_VERSION}"` };
   }
   const root = proof.root;
   const linksRaw = proof.links;
-  if (!isRecord6(root) || !Array.isArray(linksRaw) || !isRecord6(root.request) || !isRecord6(root.webauthn)) {
+  if (!isRecord7(root) || !Array.isArray(linksRaw) || !isRecord7(root.request) || !isRecord7(root.webauthn)) {
     return { ok: false, code: "invalid_structure", detail: "Missing root.request, root.webauthn, or links array" };
   }
   const req = root.request;
@@ -9719,7 +9896,7 @@ async function verifyMandateOfflineProof(proof, options = {}) {
     max_depth: req.max_depth,
     max_uses: req.max_uses,
     scopes: rootScopes,
-    cnfJwk: isRecord6(req.cnf) ? req.cnf.jwk : undefined
+    cnfJwk: isRecord7(req.cnf) ? req.cnf.jwk : undefined
   };
   let parentDigest = rootDigest;
   for (let i = 0;i < linksRaw.length; i++) {
@@ -9752,7 +9929,7 @@ async function verifyMandateOfflineProof(proof, options = {}) {
       max_depth: lp.max_depth,
       max_uses: lp.max_uses,
       scopes: linkScopes,
-      cnfJwk: isRecord6(lp.cnf) ? lp.cnf.jwk : undefined
+      cnfJwk: isRecord7(lp.cnf) ? lp.cnf.jwk : undefined
     };
   }
   const now = options.now ?? Math.floor(Date.now() / 1000);
@@ -9770,10 +9947,10 @@ async function verifyMandateOfflineProof(proof, options = {}) {
   return { ok: true, rootDigest, chainDigest, depth: linksRaw.length, scopes: parent.scopes, coveredBy };
 }
 async function verifyMandateStamp(stamp, jwks, options = {}) {
-  if (jwks === undefined || jwks === null || !isRecord6(jwks) || !Array.isArray(jwks.keys)) {
+  if (jwks === undefined || jwks === null || !isRecord7(jwks) || !Array.isArray(jwks.keys)) {
     return { verified: false, reason: "jwks_unavailable" };
   }
-  if (!isRecord6(stamp) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
+  if (!isRecord7(stamp) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
     return { verified: false, reason: "malformed" };
   }
   const parsed = parseCompactJws(stamp.attestation, 4096);
@@ -9782,7 +9959,7 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
   }
   if (parsed.signature.length !== 64)
     return { verified: false, reason: "bad_signature" };
-  const entry = jwks.keys.find((k) => isRecord6(k) && k.kid === parsed.header.kid);
+  const entry = jwks.keys.find((k) => isRecord7(k) && k.kid === parsed.header.kid);
   const jwk = entry !== undefined ? normalizeP256PublicJwk(entry) : null;
   const key = jwk !== null ? await importP256VerifyKey(jwk) : null;
   if (key === null)
@@ -9813,7 +9990,7 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
 }
 
 // src/runner/mandate-check.ts
-var isRecord7 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord8 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function loadJsonFromPath(path) {
   if (!existsSync7(path))
     return { ok: false, error: `File not found: ${path}` };
@@ -9873,7 +10050,7 @@ async function runMandateVerifyCheck(check, ctx) {
       }
     };
   }
-  if (check.jwks_path !== undefined || isRecord7(doc) && typeof doc.attestation === "string" && doc.version === undefined) {
+  if (check.jwks_path !== undefined || isRecord8(doc) && typeof doc.attestation === "string" && doc.version === undefined) {
     const jwksRes = check.jwks_path !== undefined ? loadJsonFromPath(resolve5(ctx.cwd, check.jwks_path)) : { ok: true, data: null };
     if (!jwksRes.ok) {
       return {
@@ -9950,8 +10127,551 @@ async function runMandateVerifyCheck(check, ctx) {
   };
 }
 
-// src/runner/shell-check.ts
+// src/runner/receipt-check.ts
+import { existsSync as existsSync9, readFileSync as readFileSync7 } from "node:fs";
 import { resolve as resolve6 } from "node:path";
+
+// src/core/receipt.ts
+var GATES_CONTRACT_V1 = "gates-contract/v1";
+var RECEIPT_FILE_MAX_BYTES = 256 * 1024;
+var RECEIPT_LISTING_MAX_BYTES = 8 * 1024 * 1024;
+var RECEIPT_MAX_RECORDS = 1000;
+var ARTIFACT_COPY_MAX_BYTES = 1024 * 1024;
+var SHA256_RE2 = /^[0-9a-f]{64}$/;
+var VERDICTS = new Set(["PASS", "AMENDED", "BLOCKING", "SKIPPED"]);
+var RECEIPT_SCHEMAS = new Set(["gate-receipt@v1", "gate-receipt@v2", "gate-receipt@v3"]);
+var MEDIA_KINDS = new Set(["screenshot", "video"]);
+var isRecord9 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function parseGateReceipt(raw, meta) {
+  if (!isRecord9(raw) || typeof raw.schema !== "string" || !RECEIPT_SCHEMAS.has(raw.schema)) {
+    return { error: "Expected gate-receipt@v1, gate-receipt@v2, or gate-receipt@v3" };
+  }
+  const source = meta?.source ?? "file";
+  if (raw.mandate !== undefined && (raw.schema !== "gate-receipt@v3" || source === "marker")) {
+    return { error: "Forged mandate stamp on non-v3 or marker receipt", forgedMandate: true };
+  }
+  if (typeof raw.gate !== "string" || !GATE_NAME_RE.test(raw.gate) || typeof raw.issue !== "string" || !ISSUE_KEY_RE.test(raw.issue) || typeof raw.verdict !== "string" || !VERDICTS.has(raw.verdict) || typeof raw.actor !== "string" || raw.actor.length === 0 || typeof raw.recorded_at !== "string" || raw.recorded_at.length === 0 || !isRecord9(raw.artifact) || typeof raw.artifact.sha256 !== "string" || !SHA256_RE2.test(raw.artifact.sha256) || !Array.isArray(raw.evidence)) {
+    return { error: "Malformed gate-receipt fields" };
+  }
+  let artifact_copy;
+  if (raw.artifact.copy !== undefined) {
+    const c = raw.artifact.copy;
+    if (!isRecord9(c) || c.encoding !== "gzip+base64" || typeof c.content !== "string" || typeof c.bytes !== "number" || !Number.isSafeInteger(c.bytes) || c.bytes < 0 || c.bytes > ARTIFACT_COPY_MAX_BYTES) {
+      return { error: "Malformed artifact.copy" };
+    }
+    artifact_copy = { encoding: "gzip+base64", content: c.content, bytes: c.bytes };
+  }
+  const mandate = isRecord9(raw.mandate) ? raw.mandate : undefined;
+  const legacy_receipt = {
+    issue: raw.issue,
+    ...typeof raw.user_impact === "string" && ["U0", "U1", "U2", "U3"].includes(raw.user_impact) ? { user_impact: raw.user_impact } : {},
+    ...Array.isArray(raw.rubrics) && raw.rubrics.every((x) => typeof x === "string") ? { rubrics: raw.rubrics } : {}
+  };
+  return {
+    schema: raw.schema,
+    gate: raw.gate,
+    issue: raw.issue,
+    verdict: raw.verdict,
+    actor: raw.actor,
+    recorded_at: raw.recorded_at,
+    created_at: meta?.created_at ?? raw.recorded_at,
+    source,
+    artifact_sha256: raw.artifact.sha256,
+    ...artifact_copy !== undefined ? { artifact_copy } : {},
+    evidence: raw.evidence,
+    ...typeof raw.authorized === "string" && raw.authorized.length > 0 ? { authorized: raw.authorized } : {},
+    ...typeof raw.reason === "string" && raw.reason.length > 0 ? { reason: raw.reason } : {},
+    has_doctrine: isRecord9(raw.doctrine),
+    ...mandate !== undefined ? { mandate } : {},
+    ...typeof meta?.record_sha256 === "string" && SHA256_RE2.test(meta.record_sha256) ? { record_sha256: meta.record_sha256 } : {},
+    ...typeof meta?.comment_id === "string" && meta.comment_id.length > 0 ? { comment_id: meta.comment_id } : {},
+    legacy_receipt
+  };
+}
+function parseReceiptCollection(raw, opts) {
+  if (isRecord9(raw) && raw.contract_version === GATES_CONTRACT_V1 && Array.isArray(raw.receipts) && typeof raw.issue === "string") {
+    if (opts?.expectedIssue !== undefined && raw.issue !== opts.expectedIssue) {
+      return { error: `Receipt store answered issue "${raw.issue}" instead of requested "${opts.expectedIssue}"` };
+    }
+    if (raw.receipts.length > RECEIPT_MAX_RECORDS)
+      return { error: `Receipt listing exceeds ${RECEIPT_MAX_RECORDS}-record cap` };
+    const receipts = [];
+    let invalidCount = typeof raw.invalid === "number" && Number.isInteger(raw.invalid) && raw.invalid >= 0 ? raw.invalid : 0;
+    for (const item of raw.receipts) {
+      if (!isRecord9(item) || item.payload === undefined) {
+        invalidCount += 1;
+        continue;
+      }
+      const src = item.source === "marker" ? "marker" : "store";
+      const parsed = parseGateReceipt(item.payload, {
+        source: src,
+        ...typeof item.created_at === "string" ? { created_at: item.created_at } : {},
+        ...typeof item.record_sha256 === "string" || item.record_sha256 === null ? { record_sha256: item.record_sha256 } : {},
+        ...typeof item.comment_id === "string" ? { comment_id: item.comment_id } : {}
+      });
+      if ("error" in parsed)
+        invalidCount += 1;
+      else
+        receipts.push(parsed);
+    }
+    return { receipts, invalidCount, issue: raw.issue };
+  }
+  if (opts?.requireContractEnvelope)
+    return { error: `Expected ${GATES_CONTRACT_V1} receipt listing envelope` };
+  const items = Array.isArray(raw) ? raw : [raw];
+  if (items.length > RECEIPT_MAX_RECORDS)
+    return { error: `Receipt file exceeds ${RECEIPT_MAX_RECORDS}-record cap` };
+  const receipts = [];
+  let invalidCount = 0;
+  for (const item of items) {
+    const target = isRecord9(item) && isRecord9(item.payload) ? item.payload : item;
+    const src = isRecord9(item) && item.source === "marker" ? "marker" : isRecord9(item) && typeof item.source === "string" && item.source.length > 0 && item.source !== "file" ? "store" : "file";
+    const parsed = parseGateReceipt(target, {
+      source: src,
+      ...isRecord9(item) && typeof item.created_at === "string" ? { created_at: item.created_at } : {},
+      ...isRecord9(item) && (typeof item.record_sha256 === "string" || item.record_sha256 === null) ? { record_sha256: item.record_sha256 } : {},
+      ...isRecord9(item) && typeof item.comment_id === "string" ? { comment_id: item.comment_id } : {}
+    });
+    if ("error" in parsed)
+      invalidCount += 1;
+    else
+      receipts.push(parsed);
+  }
+  if (receipts.length === 0 && invalidCount > 0)
+    return { error: "No valid gate-receipt@v1/v2/v3 records found" };
+  return { receipts, invalidCount };
+}
+function selectLatestReceipt(receipts, issue, gate) {
+  let latest;
+  for (const r of receipts) {
+    if (r.issue !== issue || r.gate !== gate)
+      continue;
+    if (latest === undefined || r.created_at >= latest.created_at)
+      latest = r;
+  }
+  return latest;
+}
+async function verifyReceiptEvidenceDigests(receipt) {
+  for (let i = 0;i < receipt.evidence.length; i++) {
+    const item = receipt.evidence[i];
+    if (receipt.schema === "gate-receipt@v1") {
+      if (typeof item !== "string")
+        return { ok: false, detail: `evidence[${i}] must be a string in gate-receipt@v1` };
+      continue;
+    }
+    if (!isRecord9(item) || typeof item.kind !== "string")
+      return { ok: false, detail: `evidence[${i}] is malformed` };
+    if (MEDIA_KINDS.has(item.kind)) {
+      if (typeof item.asset_url !== "string" || !item.asset_url.startsWith("https://") || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256) || typeof item.bytes !== "number" || !Number.isSafeInteger(item.bytes) || item.bytes < 0) {
+        return { ok: false, detail: `evidence[${i}] (${item.kind}) has invalid media fields` };
+      }
+      continue;
+    }
+    if (item.kind === "review-report") {
+      if (!isRecord9(item.report) || item.report.verdict !== undefined || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256)) {
+        return { ok: false, detail: `evidence[${i}] (review-report) has invalid digest or report` };
+      }
+      continue;
+    }
+    if (typeof item.content !== "string" || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256)) {
+      return { ok: false, detail: `evidence[${i}] (${item.kind}) missing content or sha256` };
+    }
+    if (await sha256Hex(item.content) !== item.sha256) {
+      return { ok: false, detail: `evidence[${i}] (${item.kind}) digest mismatch` };
+    }
+  }
+  return { ok: true };
+}
+async function evaluateStoredReceipt(collection, opts) {
+  const latest = selectLatestReceipt(collection.receipts, opts.issue, opts.gate);
+  if (latest === undefined) {
+    return { ok: false, code: "receipt_missing", summary: `Missing stored receipt for ${opts.gate} on ${opts.issue}`, detail: `No valid gate receipt found for (${opts.issue}, ${opts.gate})` };
+  }
+  const digests = await verifyReceiptEvidenceDigests(latest);
+  if (!digests.ok) {
+    return { ok: false, code: "receipt_tampered", summary: `Receipt ${opts.gate} on ${opts.issue} failed digest verification`, detail: digests.detail, receipt: latest };
+  }
+  const stamped = latest.schema === "gate-receipt@v3" && latest.mandate !== undefined && latest.source !== "marker";
+  const mandateProof = stamped && typeof latest.mandate?.chain_digest === "string" && typeof latest.mandate?.scope === "string" ? { kind: "mandate-stamp@1", chain_digest: latest.mandate.chain_digest, scope: latest.mandate.scope } : undefined;
+  const human = isHumanGrant(latest.authorized);
+  if (latest.verdict === "BLOCKING") {
+    return { ok: false, code: "receipt_verdict_failed", summary: `Latest ${opts.gate} receipt on ${opts.issue} is BLOCKING`, detail: `Receipt verdict is BLOCKING (actor=${latest.actor})`, receipt: latest };
+  }
+  if (latest.verdict === "SKIPPED") {
+    if (opts.allowSkipped === false) {
+      return { ok: false, code: "receipt_verdict_failed", summary: `SKIPPED receipt disallowed for ${opts.gate} on ${opts.issue}`, detail: "Policy sets allow_skipped: false", receipt: latest };
+    }
+    const granted = stamped || latest.authorized !== undefined || latest.schema === "gate-receipt@v1" && latest.has_doctrine;
+    if (!granted) {
+      return { ok: false, code: "receipt_verdict_failed", summary: `Unauthorized SKIPPED receipt for ${opts.gate} on ${opts.issue}`, detail: "SKIPPED receipt carries no authorization grant or server-stamped mandate", receipt: latest };
+    }
+    if (opts.requireHumanGrant === true && !human && !stamped) {
+      return { ok: false, code: "receipt_verdict_failed", summary: `Human grant required for ${opts.gate} on ${opts.issue}`, detail: "SKIPPED receipt carries only a non-human doctrine/repo grant", receipt: latest };
+    }
+    const waiverReason = latest.reason ?? (stamped ? `Server-stamped mandate (${mandateProof?.scope ?? "mandate"})` : `Authorized skip (${latest.authorized ?? "doctrine"})`);
+    return {
+      ok: true,
+      verdict: "waived",
+      receipt: latest,
+      waiverReason,
+      summary: `Verified SKIPPED receipt for ${opts.gate} on ${opts.issue} (${latest.schema})`,
+      ...mandateProof !== undefined ? { mandateProof } : {}
+    };
+  }
+  if (opts.requireHumanGrant === true && !human && !stamped) {
+    return { ok: false, code: "receipt_verdict_failed", summary: `Human grant required for ${opts.gate} on ${opts.issue}`, detail: "Receipt verdict passed without an explicit human authorization grant", receipt: latest };
+  }
+  return {
+    ok: true,
+    verdict: "pass",
+    receipt: latest,
+    summary: `Verified ${latest.verdict} receipt for ${opts.gate} on ${opts.issue} (${latest.schema}, artifact=${latest.artifact_sha256.slice(0, 12)})`,
+    ...mandateProof !== undefined ? { mandateProof } : {}
+  };
+}
+
+// src/runner/receipt-io.ts
+import { existsSync as existsSync8, readdirSync as readdirSync5, readFileSync as readFileSync6, statSync as statSync4 } from "node:fs";
+import { join as join6 } from "node:path";
+import { gunzipSync } from "node:zlib";
+var DEFAULT_STORE_TIMEOUT_MS = 20000;
+var EVENT_FILE_MAX_BYTES = 256 * 1024;
+var isRecord10 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function isLoopbackHost2(hostname) {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
+}
+function buildReceiptsEndpoint(rawStoreUrl, issue, allowInsecureHttp) {
+  let parsed;
+  try {
+    parsed = new URL(rawStoreUrl);
+  } catch {
+    return { error: "Malformed receipt store URL" };
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    return { error: "Receipt store URL must not embed credentials" };
+  }
+  const allowed = parsed.protocol === "https:" || parsed.protocol === "http:" && (allowInsecureHttp || isLoopbackHost2(parsed.hostname));
+  if (!allowed) {
+    return { error: `Refusing insecure receipt store protocol "${parsed.protocol}" (use https:// or loopback)` };
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  parsed.pathname = cleanPath.endsWith("/v1/gates/receipts") ? cleanPath : `${cleanPath}/v1/gates/receipts`;
+  parsed.search = `?issue=${encodeURIComponent(issue)}`;
+  return parsed.toString();
+}
+function extractIssueFromGithubEvent(eventPath) {
+  if (eventPath === undefined || eventPath.length === 0 || !existsSync8(eventPath))
+    return null;
+  try {
+    const st = statSync4(eventPath);
+    if (!st.isFile() || st.size > EVENT_FILE_MAX_BYTES)
+      return null;
+    const raw = JSON.parse(readFileSync6(eventPath, "utf8"));
+    if (!isRecord10(raw) || !isRecord10(raw.pull_request))
+      return null;
+    const pr = raw.pull_request;
+    const ref = isRecord10(pr.head) && typeof pr.head.ref === "string" ? pr.head.ref : undefined;
+    const title = typeof pr.title === "string" ? pr.title : undefined;
+    return extractIssueKeyFromText(ref, title).key;
+  } catch {
+    return null;
+  }
+}
+function loadLocalReceipts(absPath, cache) {
+  const key = `file:${absPath}`;
+  const cached = cache.get(key);
+  if (cached !== undefined)
+    return cached;
+  const put = (entry) => {
+    cache.set(key, entry);
+    return entry;
+  };
+  if (!existsSync8(absPath)) {
+    return put({ ok: false, code: "receipt_source_missing", detail: `Receipt path not found: ${absPath}` });
+  }
+  const st = statSync4(absPath);
+  const files = st.isDirectory() ? readdirSync5(absPath).filter((f) => f.endsWith(".json")).sort().map((f) => join6(absPath, f)) : st.isFile() ? [absPath] : [];
+  if (files.length === 0) {
+    return put({ ok: false, code: "receipt_missing", detail: `No JSON receipt files found at ${absPath}` });
+  }
+  if (files.length > RECEIPT_MAX_RECORDS) {
+    return put({ ok: false, code: "receipt_tampered", detail: `Receipt directory exceeds ${RECEIPT_MAX_RECORDS}-file cap` });
+  }
+  const all = [];
+  let invalidCount = 0;
+  for (const file of files) {
+    const fst = statSync4(file);
+    if (fst.size > RECEIPT_FILE_MAX_BYTES) {
+      return put({ ok: false, code: "receipt_tampered", detail: `Receipt file exceeds ${RECEIPT_FILE_MAX_BYTES}-byte cap: ${file}` });
+    }
+    let parsedJson;
+    try {
+      parsedJson = JSON.parse(readFileSync6(file, "utf8"));
+    } catch {
+      return put({ ok: false, code: "receipt_tampered", detail: `Invalid JSON in receipt file: ${file}` });
+    }
+    const parsed = parseReceiptCollection(parsedJson);
+    if ("error" in parsed) {
+      if (files.length === 1)
+        return put({ ok: false, code: "receipt_tampered", detail: parsed.error });
+      invalidCount += 1;
+      continue;
+    }
+    all.push(...parsed.receipts);
+    invalidCount += parsed.invalidCount;
+    if (all.length > RECEIPT_MAX_RECORDS) {
+      return put({ ok: false, code: "receipt_tampered", detail: `Receipt directory exceeds ${RECEIPT_MAX_RECORDS}-record cap` });
+    }
+  }
+  return put({ ok: true, collection: { receipts: all, invalidCount } });
+}
+async function readBoundedJson(res, maxBytes) {
+  if (res.body === null)
+    return { ok: false, detail: "Empty response body from receipt store" };
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done)
+        break;
+      if (value === undefined)
+        continue;
+      if (total + value.byteLength > maxBytes) {
+        await reader.cancel();
+        return { ok: false, detail: `Receipt store response exceeded ${maxBytes}-byte cap` };
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  try {
+    return { ok: true, data: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(merged)) };
+  } catch {
+    return { ok: false, detail: "Receipt store returned malformed JSON" };
+  }
+}
+async function loadRemoteReceipts(storeUrl, issue, check, ctx, cache) {
+  const allowInsecure = check.allow_insecure_http ?? ctx.receiptDefaults?.allow_insecure_http ?? false;
+  const endpoint = buildReceiptsEndpoint(storeUrl, issue, allowInsecure);
+  if (typeof endpoint !== "string")
+    return { ok: false, code: "http_url_invalid", detail: endpoint.error };
+  const tokenEnv = check.token_env ?? ctx.receiptDefaults?.token_env;
+  const key = `http:${endpoint}|${tokenEnv ?? ""}`;
+  const cached = cache.get(key);
+  if (cached !== undefined)
+    return cached;
+  const put = (entry) => {
+    cache.set(key, entry);
+    return entry;
+  };
+  const token = tokenEnv !== undefined ? ctx.env[tokenEnv]?.trim() : ctx.env.GATES_RECEIPT_TOKEN?.trim() || ctx.env.ERIS_YAKS_TOKEN?.trim();
+  if (token === undefined || token.length === 0) {
+    return put({
+      ok: false,
+      code: "receipt_store_failed",
+      detail: tokenEnv !== undefined ? `Missing bearer token in env ${tokenEnv}` : "Missing receipt store bearer token (set GATES_RECEIPT_TOKEN or ERIS_YAKS_TOKEN)"
+    });
+  }
+  let res;
+  try {
+    res = await fetch(endpoint, {
+      method: "GET",
+      headers: { authorization: `Bearer ${token}`, accept: "application/json, application/problem+json" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(check.timeout_ms ?? DEFAULT_STORE_TIMEOUT_MS)
+    });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : "NetworkError";
+    return put({ ok: false, code: "receipt_store_failed", detail: `Receipt store request failed (${name})` });
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return put({
+      ok: false,
+      code: "receipt_store_failed",
+      detail: `Refusing HTTP ${res.status} redirect on authenticated receipt store request`
+    });
+  }
+  if (res.status !== 200) {
+    let errCode = `http_${res.status}`;
+    const body = await readBoundedJson(res, 64 * 1024);
+    if (body.ok && isRecord10(body.data) && typeof body.data.code === "string" && body.data.code.length > 0) {
+      errCode = body.data.code;
+    }
+    return put({ ok: false, code: "receipt_store_failed", detail: `Receipt store refused read (HTTP ${res.status}, ${errCode})` });
+  }
+  const body = await readBoundedJson(res, RECEIPT_LISTING_MAX_BYTES);
+  if (!body.ok)
+    return put({ ok: false, code: "receipt_store_failed", detail: body.detail });
+  const parsed = parseReceiptCollection(body.data, { expectedIssue: issue, requireContractEnvelope: true });
+  if ("error" in parsed)
+    return put({ ok: false, code: "receipt_store_failed", detail: parsed.error });
+  return put({ ok: true, collection: parsed });
+}
+async function verifyArtifactCopy(receipt) {
+  const copy = receipt.artifact_copy;
+  if (copy === undefined)
+    return null;
+  if (copy.content.length > ARTIFACT_COPY_MAX_BYTES * 2)
+    return "artifact.copy payload exceeds size bound";
+  try {
+    const decoded = gunzipSync(Buffer.from(copy.content, "base64"), { maxOutputLength: ARTIFACT_COPY_MAX_BYTES + 1 });
+    if (decoded.byteLength !== copy.bytes || decoded.byteLength > ARTIFACT_COPY_MAX_BYTES) {
+      return "artifact.copy decoded length mismatch";
+    }
+    if (await sha256Hex(decoded) !== receipt.artifact_sha256)
+      return "artifact.copy sha256 mismatch";
+    return null;
+  } catch {
+    return "artifact.copy failed bounded gzip verification";
+  }
+}
+
+// src/runner/receipt-check.ts
+function fail(code, summary, message = summary, details) {
+  return {
+    verdict: "fail",
+    evidence: {
+      kind: "inline",
+      summary,
+      ...details !== undefined ? { details } : {},
+      diagnostics: [{ code, severity: "error", message }]
+    }
+  };
+}
+function resolveIssueKey(check, ctx) {
+  const explicit = check.issue ?? ctx.issue ?? ctx.receiptDefaults?.issue;
+  if (explicit !== undefined)
+    return ISSUE_KEY_RE.test(explicit) ? explicit : null;
+  const fromEvent = extractIssueFromGithubEvent(ctx.env.GITHUB_EVENT_PATH);
+  if (fromEvent !== null)
+    return fromEvent;
+  return extractIssueKeyFromText(ctx.branch).key;
+}
+function resolveSource(check, ctx) {
+  if (check.receipt_path !== undefined && check.store_url !== undefined) {
+    return { code: "receipt_source_missing", error: "Check cannot specify both receipt_path and store_url" };
+  }
+  if (check.receipt_path !== undefined)
+    return { kind: "file", path: resolve6(ctx.cwd, check.receipt_path) };
+  if (check.store_url !== undefined)
+    return { kind: "http", storeUrl: check.store_url };
+  if (ctx.receiptsPath !== undefined && ctx.receiptStoreUrl !== undefined) {
+    return { code: "receipt_source_missing", error: "Cannot specify both --receipts and --receipt-store" };
+  }
+  if (ctx.receiptsPath !== undefined)
+    return { kind: "file", path: resolve6(ctx.cwd, ctx.receiptsPath) };
+  if (ctx.receiptStoreUrl !== undefined)
+    return { kind: "http", storeUrl: ctx.receiptStoreUrl };
+  if (ctx.receiptDefaults?.path !== undefined)
+    return { kind: "file", path: resolve6(ctx.cwd, ctx.receiptDefaults.path) };
+  if (ctx.receiptDefaults?.store_url !== undefined)
+    return { kind: "http", storeUrl: ctx.receiptDefaults.store_url };
+  const envUrl = ctx.env.GATES_RECEIPT_STORE_URL?.trim();
+  if (envUrl !== undefined && envUrl.length > 0)
+    return { kind: "http", storeUrl: envUrl };
+  return {
+    code: "receipt_source_missing",
+    error: "No receipt source configured (supply --receipts, --receipt-store, policy receipts config, or GATES_RECEIPT_STORE_URL)"
+  };
+}
+async function runReceiptVerifyCheck(check, ctx) {
+  const issue = resolveIssueKey(check, ctx);
+  if (issue === null) {
+    return fail("receipt_issue_missing", `Could not resolve an issue key for receipt:${check.gate}`, "Supply --issue, policy issue, PR branch/title key, or git branch key", { gate: check.gate });
+  }
+  const source = resolveSource(check, ctx);
+  if ("error" in source)
+    return fail(source.code, source.error, source.error, { gate: check.gate, issue });
+  const cache = ctx.receiptCache ?? new Map;
+  const loaded = source.kind === "file" ? loadLocalReceipts(source.path, cache) : await loadRemoteReceipts(source.storeUrl, issue, check, ctx, cache);
+  if (!loaded.ok)
+    return fail(loaded.code, loaded.detail, loaded.detail, { gate: check.gate, issue });
+  const outcome = await evaluateStoredReceipt(loaded.collection, {
+    gate: check.gate,
+    issue,
+    ...check.allow_skipped !== undefined ? { allowSkipped: check.allow_skipped } : {},
+    ...check.require_human_grant !== undefined ? { requireHumanGrant: check.require_human_grant } : {}
+  });
+  if (!outcome.ok)
+    return fail(outcome.code, outcome.summary, outcome.detail, { gate: check.gate, issue });
+  const copyErr = await verifyArtifactCopy(outcome.receipt);
+  if (copyErr !== null) {
+    return fail("receipt_tampered", `Receipt ${check.gate} on ${issue} failed artifact copy verification`, copyErr, {
+      gate: check.gate,
+      issue
+    });
+  }
+  let mandateProof = outcome.mandateProof;
+  const jwksPath = check.jwks_path ?? ctx.receiptDefaults?.jwks_path;
+  if (jwksPath !== undefined && outcome.receipt.mandate !== undefined) {
+    const absJwks = resolve6(ctx.cwd, jwksPath);
+    if (!existsSync9(absJwks)) {
+      return fail("mandate_verification_failed", `JWKS file not found: ${absJwks}`, `JWKS file not found: ${absJwks}`, {
+        gate: check.gate,
+        issue
+      });
+    }
+    let jwks;
+    try {
+      jwks = JSON.parse(readFileSync7(absJwks, "utf8"));
+    } catch {
+      return fail("mandate_verification_failed", `Invalid JWKS JSON: ${absJwks}`, "Invalid JWKS JSON", {
+        gate: check.gate,
+        issue
+      });
+    }
+    const expectedOrgId = check.expected_org_id ?? ctx.receiptDefaults?.expected_org_id;
+    const expectedIssuer = check.expected_issuer ?? ctx.receiptDefaults?.expected_issuer;
+    const stampCheck = await verifyMandateStamp(outcome.receipt.mandate, jwks, {
+      ...expectedOrgId !== undefined ? { expectedOrgId } : {},
+      ...expectedIssuer !== undefined ? { expectedIssuer } : {}
+    });
+    if (!stampCheck.verified) {
+      return fail("mandate_verification_failed", `Receipt MandateStamp rejected (${stampCheck.reason})`, `Stamp verification failed: ${stampCheck.reason}`, { gate: check.gate, issue });
+    }
+    mandateProof = {
+      kind: "mandate-stamp@1",
+      chain_digest: stampCheck.chain_digest,
+      scope: stampCheck.scope,
+      kid: stampCheck.kid,
+      ...stampCheck.iss !== undefined ? { issuer: stampCheck.iss } : {}
+    };
+  }
+  return {
+    verdict: outcome.verdict,
+    evidence: {
+      kind: "inline",
+      summary: outcome.summary,
+      details: {
+        gate: outcome.receipt.gate,
+        issue: outcome.receipt.issue,
+        schema: outcome.receipt.schema,
+        receipt_verdict: outcome.receipt.verdict,
+        source: outcome.receipt.source,
+        actor: outcome.receipt.actor,
+        artifact_sha256: outcome.receipt.artifact_sha256,
+        ...outcome.receipt.record_sha256 !== undefined ? { record_sha256: outcome.receipt.record_sha256 } : {},
+        ...outcome.receipt.comment_id !== undefined ? { comment_id: outcome.receipt.comment_id } : {}
+      }
+    },
+    legacyReceipt: outcome.receipt.legacy_receipt,
+    ...mandateProof !== undefined ? { mandateProof } : {},
+    ...outcome.waiverReason !== undefined ? { waiverReason: outcome.waiverReason } : {}
+  };
+}
+
+// src/runner/shell-check.ts
+import { resolve as resolve7 } from "node:path";
 function selectEnv(source, allowlist) {
   if (allowlist === undefined)
     return { ...source };
@@ -9964,7 +10684,7 @@ function selectEnv(source, allowlist) {
   return out;
 }
 function runShellCheck(check, ctx) {
-  const cwd = check.cwd !== undefined ? resolve6(ctx.cwd, check.cwd) : ctx.cwd;
+  const cwd = check.cwd !== undefined ? resolve7(ctx.cwd, check.cwd) : ctx.cwd;
   const argv = check.command !== undefined ? check.command : ["bash", "-euo", "pipefail", "-c", check.run];
   const env = selectEnv(ctx.env, check.env_allowlist);
   const res = runCommand(argv, {
@@ -10041,12 +10761,14 @@ async function executeCheckDefinition(def, configOverride, ctx) {
       return runHttpProbeCheck(def);
     case "mandate-verify":
       return runMandateVerifyCheck(def, ctx);
+    case "receipt-verify":
+      return runReceiptVerifyCheck(def, ctx);
     case "builtin":
       return runBuiltinCheck(def.handler, { ...def.defaults ?? {}, ...configOverride }, ctx);
   }
 }
 async function evaluateGates(options) {
-  const cwd = resolve7(options.cwd);
+  const cwd = resolve8(options.cwd);
   const env = options.env ?? process.env;
   const loadedPacks = new Map;
   const checkDefs = new Map;
@@ -10061,11 +10783,11 @@ async function evaluateGates(options) {
   let policy;
   let policySha;
   if (options.policyPath !== undefined) {
-    const absPolicy = resolve7(cwd, options.policyPath);
-    if (!existsSync8(absPolicy)) {
+    const absPolicy = resolve8(cwd, options.policyPath);
+    if (!existsSync10(absPolicy)) {
       throw new GatesError("policy_not_found", `Policy file not found: ${absPolicy}`);
     }
-    policy = parseGatesPolicyYaml(readFileSync6(absPolicy, "utf8"));
+    policy = parseGatesPolicyYaml(readFileSync8(absPolicy, "utf8"));
     policySha = await policySha256(policy);
     for (const packRef of policy.packs) {
       registerPack(packRef);
@@ -10114,6 +10836,11 @@ async function evaluateGates(options) {
     ...gitCtx.branch !== undefined ? { branch: gitCtx.branch } : {},
     ...options.onboardingUrl !== undefined ? { onboardingUrl: options.onboardingUrl } : {},
     ...options.mandateProofPath !== undefined ? { mandateProofPath: options.mandateProofPath } : {},
+    ...options.issue !== undefined ? { issue: options.issue } : {},
+    ...options.receiptsPath !== undefined ? { receiptsPath: options.receiptsPath } : {},
+    ...options.receiptStoreUrl !== undefined ? { receiptStoreUrl: options.receiptStoreUrl } : {},
+    ...policy?.receipts !== undefined ? { receiptDefaults: policy.receipts } : {},
+    receiptCache: new Map,
     env
   };
   const attestations = [];
@@ -10130,6 +10857,9 @@ async function evaluateGates(options) {
         ...req.mandate.expected_rp_id !== undefined ? { expected_rp_id: req.mandate.expected_rp_id } : {},
         ...req.mandate.expected_origin !== undefined ? { expected_origin: req.mandate.expected_origin } : {}
       }, runCtx);
+    } else if (req.receipt !== undefined) {
+      const { kind: _ignoredKind, ...receiptFields } = req.receipt;
+      result = await runReceiptVerifyCheck({ id: req.check_id, kind: "receipt-verify", ...receiptFields }, runCtx);
     } else {
       const entry = checkDefs.get(req.check_id);
       if (entry === undefined) {
@@ -10145,7 +10875,8 @@ async function evaluateGates(options) {
           verdict: "waived",
           evidence: result.evidence,
           mandateProof: waiver.proof,
-          waiverReason: waiver.reason
+          waiverReason: waiver.reason,
+          ...result.legacyReceipt !== undefined ? { legacyReceipt: result.legacyReceipt } : {}
         };
       }
     }
@@ -10159,7 +10890,8 @@ async function evaluateGates(options) {
       ...result.mandateProof !== undefined ? { mandate_proof: result.mandateProof } : {},
       ...policySha !== undefined ? { policy_sha: policySha } : {},
       ...req.rule_ids.length > 0 ? { rule_ids: req.rule_ids } : {},
-      ...result.waiverReason !== undefined ? { waiver_reason: result.waiverReason } : {}
+      ...result.waiverReason !== undefined ? { waiver_reason: result.waiverReason } : {},
+      ...result.legacyReceipt !== undefined ? { legacy_receipt: result.legacyReceipt } : {}
     });
     attestations.push(att);
   }
@@ -10202,6 +10934,9 @@ function parseEvalArgs(argv, defaultCwd) {
   let onboardingUrl;
   let mandateProofPath;
   let waiverProofPath;
+  let issue;
+  let receiptsPath;
+  let receiptStoreUrl;
   let outPath;
   let format = "text";
   let githubStepSummary;
@@ -10291,6 +11026,24 @@ function parseEvalArgs(argv, defaultCwd) {
         i = r.nextIndex;
         break;
       }
+      case "--issue": {
+        const r = takeValue(argv, i, flag, inline);
+        issue = r.value;
+        i = r.nextIndex;
+        break;
+      }
+      case "--receipts": {
+        const r = takeValue(argv, i, flag, inline);
+        receiptsPath = r.value;
+        i = r.nextIndex;
+        break;
+      }
+      case "--receipt-store": {
+        const r = takeValue(argv, i, flag, inline);
+        receiptStoreUrl = r.value;
+        i = r.nextIndex;
+        break;
+      }
       case "--out": {
         const r = takeValue(argv, i, flag, inline);
         outPath = r.value;
@@ -10342,6 +11095,9 @@ function parseEvalArgs(argv, defaultCwd) {
     ...onboardingUrl !== undefined ? { onboardingUrl } : {},
     ...mandateProofPath !== undefined ? { mandateProofPath } : {},
     ...waiverProofPath !== undefined ? { waiverProofPath } : {},
+    ...issue !== undefined ? { issue } : {},
+    ...receiptsPath !== undefined ? { receiptsPath } : {},
+    ...receiptStoreUrl !== undefined ? { receiptStoreUrl } : {},
     ...outPath !== undefined ? { outPath } : {},
     ...githubStepSummary !== undefined ? { githubStepSummary } : {},
     ...githubOutput !== undefined ? { githubOutput } : {}
@@ -10422,6 +11178,9 @@ Options:
   --onboarding-url <url>       URL for launch-readiness/zero-flag-onboarding HTTP smoke probe
   --mandate-proof <file>       Path to mandate-proof@1 or MandateStamp JSON file
   --waiver-proof <file>        Path to Mandate proof waiving a failed check
+  --issue <key>                Issue key for stored gate-receipt checks (defaults to PR/branch key)
+  --receipts <path>            Local JSON file or directory of stored gate receipts
+  --receipt-store <url>        Base URL of a gates-contract/v1 receipt store (reads bearer from env)
   --out <file>                 Write canonical gate-attestation@2 JSON bundle to file
   --format <text|json|github>  Output format (default: text)
   --json                       Shorthand for --format json
@@ -10517,12 +11276,12 @@ var DEFAULT_IO = {
 `)
 };
 async function verifyAttestationFile(filePath) {
-  if (!existsSync9(filePath)) {
+  if (!existsSync11(filePath)) {
     return { ok: false, count: 0, detail: `File not found: ${filePath}` };
   }
   let raw;
   try {
-    raw = JSON.parse(readFileSync7(filePath, "utf8"));
+    raw = JSON.parse(readFileSync9(filePath, "utf8"));
   } catch {
     return { ok: false, count: 0, detail: "Invalid JSON document" };
   }
@@ -10581,7 +11340,7 @@ async function runCli(argv, io = DEFAULT_IO) {
       if (parsed.file === undefined) {
         throw new GatesError("invalid_arguments", "verify-attestation requires <file>");
       }
-      const result = await verifyAttestationFile(resolve8(cwd, parsed.file));
+      const result = await verifyAttestationFile(resolve9(cwd, parsed.file));
       io.stdout(parsed.json ? JSON.stringify(result, null, 2) : `${result.ok ? "PASS" : "FAIL"}  ${result.detail}`);
       return result.ok ? 0 : 1;
     }
@@ -10591,8 +11350,8 @@ async function runCli(argv, io = DEFAULT_IO) {
     }
     let policyPath = parsed.policyPath;
     if (policyPath === undefined && parsed.packs.length === 0) {
-      const defaultPolicy = resolve8(parsed.cwd, "gates.yaml");
-      if (existsSync9(defaultPolicy))
+      const defaultPolicy = resolve9(parsed.cwd, "gates.yaml");
+      if (existsSync11(defaultPolicy))
         policyPath = "gates.yaml";
     }
     const bundle = await evaluateGates({
@@ -10609,12 +11368,15 @@ async function runCli(argv, io = DEFAULT_IO) {
       ...parsed.actor !== undefined ? { actor: parsed.actor } : {},
       ...parsed.onboardingUrl !== undefined ? { onboardingUrl: parsed.onboardingUrl } : {},
       ...parsed.mandateProofPath !== undefined ? { mandateProofPath: parsed.mandateProofPath } : {},
-      ...parsed.waiverProofPath !== undefined ? { waiverProofPath: parsed.waiverProofPath } : {}
+      ...parsed.waiverProofPath !== undefined ? { waiverProofPath: parsed.waiverProofPath } : {},
+      ...parsed.issue !== undefined ? { issue: parsed.issue } : {},
+      ...parsed.receiptsPath !== undefined ? { receiptsPath: parsed.receiptsPath } : {},
+      ...parsed.receiptStoreUrl !== undefined ? { receiptStoreUrl: parsed.receiptStoreUrl } : {}
     });
     const jsonText = `${JSON.stringify(bundle, null, 2)}
 `;
     if (parsed.outPath !== undefined) {
-      const absOut = resolve8(cwd, parsed.outPath);
+      const absOut = resolve9(cwd, parsed.outPath);
       mkdirSync2(dirname(absOut), { recursive: true });
       writeFileSync2(absOut, jsonText, "utf8");
     }

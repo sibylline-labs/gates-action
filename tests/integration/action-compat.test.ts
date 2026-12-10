@@ -59,6 +59,111 @@ describe("integration/action-compat", () => {
       expect(v2Mode.status).toBe(0);
       expect(readFileSync(outFile, "utf8").trim()).toBe("mode=v2");
 
+      // 3b. v2 caller with BOTH policy and token (hosted receipt policy) -> v2
+      writeFileSync(outFile, "");
+      const v2PolicyToken = spawnSync("bash", ["scripts/resolve-mode.sh"], {
+        cwd: process.cwd(),
+        env: {
+          PATH: process.env.PATH,
+          GATES_MODE: "auto",
+          GATES_POLICY: "gates.yaml",
+          ERIS_YAKS_TOKEN: "test-placeholder-value",
+          GITHUB_OUTPUT: outFile,
+        },
+        encoding: "utf8",
+      });
+      expect(v2PolicyToken.status).toBe(0);
+      expect(readFileSync(outFile, "utf8").trim()).toBe("mode=v2");
+
+      // 3c. Execute run-v2.sh with a receipt-requiring gates.yaml and local receipts file
+      const receiptWorkdir = join(dir, "receipt-repo");
+      mkdirSync(receiptWorkdir, { recursive: true });
+      writeFileSync(
+        join(receiptWorkdir, "gates.yaml"),
+        `schema: gates-policy@2
+rules:
+  - id: workflow-gates
+    when: { always: true }
+    require:
+      - receipt:understand-scope
+      - receipt:final-gates
+`,
+      );
+      writeFileSync(
+        join(receiptWorkdir, "receipts.json"),
+        JSON.stringify([
+          {
+            schema: "gate-receipt@v2",
+            gate: "understand-scope",
+            issue: "ABC-10",
+            verdict: "PASS",
+            actor: "action-test",
+            recorded_at: "2026-12-10T01:00:00.000Z",
+            artifact: { _tag: "file", path: "scope.md", sha256: "a".repeat(64) },
+            evidence: [],
+          },
+          {
+            schema: "gate-receipt@v2",
+            gate: "final-gates",
+            issue: "ABC-10",
+            verdict: "PASS",
+            actor: "action-test",
+            recorded_at: "2026-12-10T02:00:00.000Z",
+            artifact: { _tag: "file", path: "final.diff", sha256: "b".repeat(64) },
+            evidence: [],
+          },
+        ]),
+      );
+      writeFileSync(outFile, "");
+      const v2ReceiptsRun = spawnSync("bash", ["scripts/run-v2.sh"], {
+        cwd: process.cwd(),
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          GITHUB_ACTION_PATH: process.cwd(),
+          GATES_POLICY: "gates.yaml",
+          GATES_WORKDIR: receiptWorkdir,
+          GATES_RECEIPTS: "receipts.json",
+          GATES_ISSUE: "ABC-10",
+          GITHUB_OUTPUT: outFile,
+        },
+        encoding: "utf8",
+      });
+      expect(v2ReceiptsRun.status).toBe(0);
+      expect(readFileSync(outFile, "utf8")).toContain("verdict=pass");
+
+      // 3d. Policy-declared receipts.path is NOT shadowed when action.yml sets default GATES_API_URL + GATES_RECEIPT_TOKEN
+      writeFileSync(
+        join(receiptWorkdir, "gates-local-default.yaml"),
+        `schema: gates-policy@2
+receipts:
+  path: receipts.json
+rules:
+  - id: workflow-gates
+    when: { always: true }
+    require:
+      - receipt:understand-scope
+`,
+      );
+      writeFileSync(outFile, "");
+      const v2PrecedenceRun = spawnSync("bash", ["scripts/run-v2.sh"], {
+        cwd: process.cwd(),
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          GITHUB_ACTION_PATH: process.cwd(),
+          GATES_POLICY: "gates-local-default.yaml",
+          GATES_WORKDIR: receiptWorkdir,
+          GATES_ISSUE: "ABC-10",
+          GATES_RECEIPT_TOKEN: "test-placeholder-token",
+          GATES_API_URL: "https://unreachable.invalid",
+          GITHUB_OUTPUT: outFile,
+        },
+        encoding: "utf8",
+      });
+      expect(v2PrecedenceRun.status).toBe(0);
+      expect(readFileSync(outFile, "utf8")).toContain("verdict=pass");
+
       // 4. Execute run-v2.sh against this repository itself (dogfood!)
       writeFileSync(outFile, "");
       writeFileSync(summaryFile, "");

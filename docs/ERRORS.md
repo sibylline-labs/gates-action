@@ -98,6 +98,30 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 **Cause:** The unflagged onboarding HTTP smoke probe returned an error status or contained a flag-lockout marker.
 **Fix:** Ensure a fresh external organization receives HTTP 200 onboarding with zero manual feature flags.
 
+### `receipt_issue_missing`
+**Cause:** A `receipt:<gate>` policy rule or `receipt-verify` check could not resolve an issue key from explicit configuration, `--issue`, the GitHub pull request event (`head.ref` / `title`), or the current git branch.
+**Fix:** Pass `--issue <KEY>` (or `issue:` in `action.yml`), configure `issue:` in `gates.yaml`, or include the issue key (e.g. `ABC-123`) in the pull request branch or title.
+
+### `receipt_source_missing`
+**Cause:** No local receipt file/directory (`receipt_path`, `--receipts`, `receipts.path`) and no receipt store URL (`store_url`, `--receipt-store`, `receipts.store_url`, `GATES_RECEIPT_STORE_URL`) was configured for a receipt check.
+**Fix:** Supply `--receipts <path>` for offline zero-SaaS JSON receipts, or configure `--receipt-store <url>` / `receipts.store_url` (or `token` in `action.yml`) for a hosted `gates-contract/v1` receipt store.
+
+### `receipt_store_failed`
+**Cause:** Fetching stored gate receipts from a hosted `gates-contract/v1` store failed due to a missing bearer token, non-200 HTTP response, disallowed redirect, network/timeout error, oversized body (> 8 MiB), or contract/issue mismatch.
+**Fix:** Verify the store URL, supply a valid read bearer token in the configured env variable (`token_env`, `GATES_RECEIPT_TOKEN`, or `ERIS_YAKS_TOKEN`), and ensure the store responds with HTTP 200 `gates-contract/v1` JSON for the requested issue.
+
+### `receipt_missing`
+**Cause:** No valid stored `gate-receipt@v1`, `gate-receipt@v2`, or `gate-receipt@v3` record was found for the required `(issue, gate)` pair.
+**Fix:** Record the required gate receipt before running `gates eval`, or verify the configured receipt file/store holds receipts for the target issue.
+
+### `receipt_tampered`
+**Cause:** A stored gate receipt failed integrity verification: malformed JSON/size cap exceeded, inline evidence SHA-256 mismatch, or gzip `artifact.copy` length/SHA-256 verification failure.
+**Fix:** Do not hand-edit stored receipts; re-record a fresh receipt whose evidence and artifact digests match.
+
+### `receipt_verdict_failed`
+**Cause:** The latest stored receipt for the required `(issue, gate)` did not satisfy policy: verdict was `BLOCKING`, `SKIPPED` when `allow_skipped: false`, `SKIPPED` without an authorization grant or server-stamped mandate, or missing an explicit human grant when `require_human_grant: true`.
+**Fix:** Resolve the blocking finding and record a new `PASS` receipt, or supply an authorized skip/human grant matching the policy rule.
+
 ### `v1_token_missing`
 **Cause:** Hosted v1 mode was selected without setting the `token` input.
 **Fix:** Pass `token: ${{ secrets.GATES_TOKEN }}` for hosted v1 mode, or set `pack:` / `policy:` for zero-SaaS v2 mode.

@@ -31,6 +31,12 @@ export const GATES_ERROR_CODES = [
   "internal_leak_detected",
   "onboarding_url_missing",
   "onboarding_probe_failed",
+  "receipt_issue_missing",
+  "receipt_source_missing",
+  "receipt_store_failed",
+  "receipt_missing",
+  "receipt_tampered",
+  "receipt_verdict_failed",
   "v1_token_missing",
 ] as const;
 

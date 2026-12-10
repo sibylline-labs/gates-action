@@ -27,10 +27,42 @@ checks:
     kind: mandate-verify
     proof_path: .gates/proof.json
     required_scope: "mandate:work:admin?work_ref=github:acme/repo"
+  - id: full-demo/receipt
+    kind: receipt-verify
+    gate: plan-review
+    receipt_path: .gates/receipts.json
+    allow_skipped: false
 `);
 
-    expect(pack.checks).toHaveLength(4);
-    expect(pack.checks.map((c) => c.kind)).toEqual(["shell", "ast-grep", "http-probe", "mandate-verify"]);
+    expect(pack.checks).toHaveLength(5);
+    expect(pack.checks.map((c) => c.kind)).toEqual(["shell", "ast-grep", "http-probe", "mandate-verify", "receipt-verify"]);
+
+    // Reject receipt-verify specifying both receipt_path and store_url or a raw token
+    expect(() =>
+      parseCheckPackYaml(`
+schema: check-pack@1
+pack: bad-receipt@1
+checks:
+  - id: bad-receipt/both
+    kind: receipt-verify
+    gate: plan-review
+    receipt_path: a.json
+    store_url: https://api.example.com
+`),
+    ).toThrow(GatesError);
+
+    expect(() =>
+      parseCheckPackYaml(`
+schema: check-pack@1
+pack: bad-token@1
+checks:
+  - id: bad-token/raw
+    kind: receipt-verify
+    gate: plan-review
+    store_url: https://api.example.com
+    token: literal-not-allowed
+`),
+    ).toThrow(/token_env/);
 
     // Reject both command and run on shell check
     expect(() =>

@@ -81,4 +81,36 @@ checks:
     proof_path: .gates/release-mandate.json
     required_scope: "mandate:work:admin?work_ref=github:acme/repo"
     expected_rp_id: "example.com"
+
+  - id: repo-security/plan-reviewed
+    kind: receipt-verify
+    gate: plan-review
+    receipt_path: .gates/receipts.json
+    allow_skipped: false
+```
+
+## Requiring Stored Gate Receipts in `gates.yaml`
+
+Express multi-stage receipt workflows directly in `gates-policy@2` using `receipt:<gate>` shorthand or object rules. Supply receipts locally with `--receipts` / `receipts.path` (zero-SaaS), or point at a read-only `gates-contract/v1` store via `--receipt-store` / `receipts.store_url` (or `action.yml` `token` + `api-url`):
+
+```yaml
+schema: gates-policy@2
+receipts:
+  path: .gates/receipts.json         # or store_url: https://api.example.com + token_env: GATES_READ_TOKEN
+rules:
+  - id: workflow-gates
+    when:
+      always: true
+    require:
+      - receipt:understand-scope
+      - receipt:premise-gate
+      - receipt:plan-review
+      - receipt:final-gates
+  - id: high-risk-signoff
+    when:
+      paths: ["src/auth/**"]
+    require:
+      - receipt: door-signoff
+        require_human_grant: true
+        allow_skipped: false
 ```

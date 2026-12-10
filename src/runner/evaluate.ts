@@ -31,8 +31,9 @@ import { runAstGrepCheck } from "./ast-grep-check";
 import { resolveGitContext } from "./exec";
 import { runHttpProbeCheck } from "./http-probe-check";
 import { runMandateVerifyCheck } from "./mandate-check";
+import { runReceiptVerifyCheck } from "./receipt-check";
 import { runShellCheck } from "./shell-check";
-import type { CheckExecutionResult, CheckRunContext } from "./types";
+import type { CheckExecutionResult, CheckRunContext, ReceiptCacheEntry } from "./types";
 
 export interface EvaluateGatesOptions {
   readonly cwd: string;
@@ -48,6 +49,9 @@ export interface EvaluateGatesOptions {
   readonly onboardingUrl?: string;
   readonly mandateProofPath?: string;
   readonly waiverProofPath?: string;
+  readonly issue?: string;
+  readonly receiptsPath?: string;
+  readonly receiptStoreUrl?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -95,6 +99,8 @@ async function executeCheckDefinition(
       return runHttpProbeCheck(def);
     case "mandate-verify":
       return runMandateVerifyCheck(def, ctx);
+    case "receipt-verify":
+      return runReceiptVerifyCheck(def, ctx);
     case "builtin":
       return runBuiltinCheck(def.handler, { ...(def.defaults ?? {}), ...configOverride }, ctx);
   }
@@ -185,6 +191,11 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
     ...(gitCtx.branch !== undefined ? { branch: gitCtx.branch } : {}),
     ...(options.onboardingUrl !== undefined ? { onboardingUrl: options.onboardingUrl } : {}),
     ...(options.mandateProofPath !== undefined ? { mandateProofPath: options.mandateProofPath } : {}),
+    ...(options.issue !== undefined ? { issue: options.issue } : {}),
+    ...(options.receiptsPath !== undefined ? { receiptsPath: options.receiptsPath } : {}),
+    ...(options.receiptStoreUrl !== undefined ? { receiptStoreUrl: options.receiptStoreUrl } : {}),
+    ...(policy?.receipts !== undefined ? { receiptDefaults: policy.receipts } : {}),
+    receiptCache: new Map<string, ReceiptCacheEntry>(),
     env,
   };
 
@@ -205,6 +216,9 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
         },
         runCtx,
       );
+    } else if (req.receipt !== undefined) {
+      const { kind: _ignoredKind, ...receiptFields } = req.receipt;
+      result = await runReceiptVerifyCheck({ id: req.check_id, kind: "receipt-verify", ...receiptFields }, runCtx);
     } else {
       const entry = checkDefs.get(req.check_id);
       if (entry === undefined) {
@@ -222,6 +236,7 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
           evidence: result.evidence,
           mandateProof: waiver.proof,
           waiverReason: waiver.reason,
+          ...(result.legacyReceipt !== undefined ? { legacyReceipt: result.legacyReceipt } : {}),
         };
       }
     }
@@ -237,6 +252,7 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
       ...(policySha !== undefined ? { policy_sha: policySha } : {}),
       ...(req.rule_ids.length > 0 ? { rule_ids: req.rule_ids } : {}),
       ...(result.waiverReason !== undefined ? { waiver_reason: result.waiverReason } : {}),
+      ...(result.legacyReceipt !== undefined ? { legacy_receipt: result.legacyReceipt } : {}),
     });
     attestations.push(att);
   }
