@@ -82,7 +82,7 @@ function put(dir: string, files: Readonly<Record<string, unknown>>): void {
 }
 
 /** A repo whose `main` carries POLICY, checked out on a branch with `edit` committed. */
-async function pullRequest(edit: Readonly<Record<string, unknown>>, basePolicy: string | null = POLICY): Promise<string> {
+async function pullRequest(edit: Readonly<Record<string, unknown>>, basePolicy: string | null = POLICY, baseFiles: Readonly<Record<string, unknown>> = {}): Promise<string> {
   const dir = mkdtempSync(join(root, "repo-"));
   git(dir, "init", "-q", "-b", "main");
   put(dir, {
@@ -92,6 +92,7 @@ async function pullRequest(edit: Readonly<Record<string, unknown>>, basePolicy: 
     "src/auth.ts": "export const auth = 1;\n".repeat(20),
     ".gates/receipts/empty.json": [],
     "README.md": "readme\n",
+    ...baseFiles,
   });
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "base");
@@ -214,6 +215,41 @@ describe("integration/policy-base", () => {
     expect(await verdicts(await offlineProof(signer, scope, "mandate:role:tpm@3?work_ref=github:acme/repo/pull/7"))).toEqual(refused);
 
     expect(await verdicts(await direct(signer, scope), { baseRef: "", changedFiles: ["src/auth.ts"] })).toEqual(refused);
+  });
+
+  // admits: integration: whether a required Mandate counts depends on its signed claims, the policy's pins and the base commit's key file together; each refused row is a signer the policy does not trust.
+  test("a required Mandate passes only under a key and organisation the policy pins", async () => {
+    const scope = "mandate:exec:run?cmd=deploy";
+    const keys = "jwks_path: .gates/jwks.json";
+    const pins = `${keys}, expected_org_id: org_acme`;
+    const policy = (receipts: string, rule = "", require = `{ mandate: "${scope}", proof_path: proof.json${rule} }`) =>
+      `schema: gates-policy@2\npacks: [./pack.yaml]\nreceipts: { ${receipts} }\nrules:\n  - id: deploy\n    require: [${require}]\n`;
+    const pack = `schema: check-pack@1\npack: release@1\nchecks:\n  - { id: release/deploy, kind: mandate-verify, proof_path: proof.json, required_scope: "${scope}" }\n`;
+    const repo = (basePolicy: string) =>
+      // The change lists its own signer; only the base ref's key file may count.
+      publicJwk(stranger).then((jwk) => pullRequest({ ".gates/jwks.json": { keys: [{ ...jwk, kid: "v1" }] } }, basePolicy, { "pack.yaml": pack }));
+    const outcomes = async (dir: string, extra: Partial<EvaluateGatesOptions> = {}): Promise<ReadonlyArray<string>> => {
+      const out: Array<string> = [];
+      for (const proof of [await offlineProof(signer, scope), await stamp(signer, scope), await offlineProof(stranger, scope), await stamp(stranger, scope), await stamp(signer, scope, "org_other")]) {
+        put(dir, { "proof.json": proof });
+        const att = (await evaluate(dir, extra)).attestations.find((a) => a.check_id.endsWith("/deploy"))!;
+        out.push(att.verdict === "pass" ? "pass" : att.evidence.diagnostics![0]!.code);
+      }
+      return out;
+    };
+    const refused = "mandate_verification_failed";
+    const unpinned = "mandate_pin_missing";
+    const pinned = ["pass", "pass", refused, refused, refused];
+
+    expect(await outcomes(await repo(policy(pins)))).toEqual(pinned);
+    expect(await outcomes(await repo(policy("", `, ${pins}`)))).toEqual(pinned);
+    expect(await outcomes(await repo(policy(pins, "", "release/deploy")))).toEqual(pinned);
+    expect(await outcomes(await repo(policy(keys)))).toEqual(["pass", unpinned, refused, refused, unpinned]);
+    expect(await outcomes(await repo(policy("")))).toEqual(Array(5).fill(unpinned));
+
+    const outside = join(root, "outside.yaml");
+    writeFileSync(outside, policy(pins));
+    expect(await outcomes(await repo(policy(pins)), { policyPath: outside })).toEqual(pinned);
   });
 
   // admits: integration: a local receipt file is written by the PR itself, so its plain-text grant proves nothing; only the stamp inside it is signed.

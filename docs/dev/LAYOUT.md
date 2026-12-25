@@ -53,10 +53,11 @@ gates-action/
 │   │   ├── http-probe-check.ts         # HTTPS-by-default HTTP probe with cross-origin header strip
 │   │   ├── mandate-check.ts            # mandate-verify file/env loader & verifier bridge
 │   │   ├── monotone-check.ts           # policy/monotone check
+│   │   ├── pinned-mandate.ts           # Mandate verifier that requires a pinned key set
 │   │   ├── policy-base.ts              # Base-ref policy, pack & signing-key reader
 │   │   ├── trust-file.ts               # JWKS reader that prefers the base ref's copy
 │   │   ├── shell-check.ts              # shell check executor
-│   │   ├── waiver-proof.ts             # Mandate waiver verifier pinned to the base ref's keys
+│   │   ├── waiver-proof.ts             # Mandate waiver scope, delegation & base-ref key rules
 │   │   └── types.ts                    # Shared check execution types
 │   └── cli/                            # Plane 4: thin CLI router & formatters
 │       ├── args.ts                     # Strict CLI argument parser

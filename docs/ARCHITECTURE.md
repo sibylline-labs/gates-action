@@ -37,7 +37,7 @@ A declarative YAML or JSON manifest defining reusable atomic checks:
 - `shell`: executes argv array (`command: [...]`, `shell: false`) or explicit `run:` via `bash -euo pipefail -c` with bounded timeout and output cap (256 KiB).
 - `ast-grep`: runs `ast-grep scan --json=stream` with `config`, `rule`, or `inline_rules` and surfaces structured diagnostics.
 - `http-probe`: performs HTTPS-by-default HTTP checks (loopback allowed for local testing), manual redirect handling that strips credentials on cross-origin redirects, 1 MiB response cap, status/body/forbidden-marker assertions.
-- `mandate-verify`: pure WebCrypto verification of Mandate Spec v1 Tier 1 offline proofs (`mandate-proof@1` WebAuthn ES256 + monotonic delegation chains) and Tier 2 `MandateStamp` ES256 JWKS attestations.
+- `mandate-verify`: pure WebCrypto verification of Mandate Spec v1 Tier 1 offline proofs (`mandate-proof@1` WebAuthn ES256 + monotonic delegation chains) and Tier 2 `MandateStamp` ES256 JWKS attestations. Both count only under a pinned key (see [Keys a required Mandate trusts](#keys-a-required-mandate-trusts)).
 - `receipt-verify`: verifies stored `gate-receipt@v1`/`v2`/`v3` records (never accepting `gate-attestation@2` in place of a receipt) from either a zero-SaaS local JSON file/directory or a read-only `gates-contract/v1` HTTP receipt store (`GET /v1/gates/receipts?issue=<KEY>`), enforcing latest-receipt-wins ordering, inline evidence SHA-256 checks, bounded gzip `artifact.copy` verification, forged-mandate refusal, optional Tier-2 `MandateStamp` JWKS verification, and per-run listing caching.
 
 ## 3. `gates-policy@2` (`gates.yaml`)
@@ -46,9 +46,32 @@ Maps repository context (`changedFiles`, `labels`, `surfaces`, `branch`) to requ
 
 - Predicates inside `when` combine via logical **AND** (`paths`, `labels`, `surface`, `branches`); values inside an array combine via logical **OR** (with `!negation` support in globs).
 - Matched rules union their requirements, deduplicate by `check_id`, merge duplicate `receipt:<gate>` requirements monotonically (`allow_skipped: false` and `require_human_grant: true` dominate; conflicting sources fail closed), record sorted `rule_ids`, and execute checks in lexicographical `check_id` order.
-- Optional top-level `receipts:` sets shared defaults (`path` or `store_url`, `token_env`, `issue`, `jwks_path`) for `receipt:<gate>` rules; raw `token` literals are forbidden in YAML.
+- Optional top-level `receipts:` sets shared defaults (`path` or `store_url`, `token_env`, `issue`, `jwks_path`) for `receipt:<gate>` rules, and its `jwks_path`, `expected_org_id` and `expected_issuer` also apply to `mandate:<scope>` rules and `mandate-verify` checks; raw `token` literals are forbidden in YAML.
 - Unknown packs, unknown check IDs, duplicate YAML keys, or oversized manifests (> 256 KiB) fail closed.
 - A failed check becomes `waived` only under a Mandate for that check on that change, supplied via `--waiver-proof` (see [Waiving a failed check](#waiving-a-failed-check)).
+
+### Keys a required Mandate trusts
+
+A `mandate:<scope>` rule or a `mandate-verify` check passes only under a key the policy pins:
+
+```yaml
+schema: gates-policy@2
+receipts:
+  jwks_path: .gates/jwks.json    # trusted public keys (a JWKS file)
+  expected_org_id: org_acme      # organisation a MandateStamp must name
+rules:
+  - id: deploy
+    when: { paths: ["infra/**"] }
+    require:
+      - mandate: "mandate:work:admin?work_ref=github:acme/repo"
+        proof_path: .gates/deploy-mandate.json
+```
+
+- `jwks_path`, `expected_org_id` and `expected_issuer` can also be set on the rule or check, where they replace the `receipts` value.
+- An offline `mandate-proof@1` counts only when its root public key is listed in the key set. A `MandateStamp` must be signed by a listed key and name the pinned organisation, because one issuer key set can sign for many.
+- With no key set, or no organisation for a stamp, the check fails with `mandate_pin_missing`.
+- With `--base <ref>`, a key file inside the repository is read from `<ref>`, also when the policy itself is kept outside the repository. Without `--base`, or when `<ref>` has no policy yet, it is read from the working tree, as is a key file outside the repository.
+- A pack passed with `--pack` is read from the working tree, and so is a key file only that pack names. List the pack in the policy to have both read from `<ref>`.
 
 ### Waiving a failed check
 

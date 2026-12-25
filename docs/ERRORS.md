@@ -78,9 +78,13 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 **Cause:** A `mandate-verify` check or `mandate:<scope>` policy rule could not find a proof file or environment variable.
 **Fix:** Supply `--mandate-proof <file>` or configure `proof_path` / `proof_env`.
 
+### `mandate_pin_missing`
+**Cause:** A `mandate:<scope>` rule or `mandate-verify` check has no trusted key set, or was given a `MandateStamp` with no organisation pinned.
+**Fix:** Set `receipts.jwks_path` in the policy, and `receipts.expected_org_id` for stamps, or set `jwks_path` and `expected_org_id` on the rule or check. See [Keys a required Mandate trusts](ARCHITECTURE.md#keys-a-required-mandate-trusts).
+
 ### `mandate_verification_failed`
-**Cause:** Cryptographic verification of the `mandate-proof@1` bundle or `MandateStamp` failed (invalid signature, expired, widened delegation, wrong RP ID/origin, or required scope not covered).
-**Fix:** Obtain a fresh, unexpired Mandate proof whose leaf scopes cover the required scope and expected RP ID/origin.
+**Cause:** Cryptographic verification of the `mandate-proof@1` bundle or `MandateStamp` failed (invalid signature, a key not in the pinned key set, another organisation, expired, widened delegation, wrong RP ID/origin, or required scope not covered).
+**Fix:** Check that the signer's key is listed in the pinned `jwks_path`, then obtain a fresh, unexpired Mandate proof whose leaf scopes cover the required scope and expected RP ID/origin.
 
 ### `cli_binary_missing`
 **Cause:** `launch-readiness/public-cli-parity` could not find a declared `package.json` `bin` file on disk or `--help` failed to execute.

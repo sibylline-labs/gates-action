@@ -78,12 +78,12 @@ function textAt(read: ReadFile, path: string, where: string): string {
   return state.text;
 }
 
-/** The policy path relative to the repository root, or `undefined` when it lives outside the repository. */
-function insideRepo(source: PolicySource, prefix: string): string | undefined {
-  const abs = resolve(source.cwd, source.policyPath);
+/** A path relative to the working directory, or `undefined` when it lives outside the repository. */
+function insideRepo(source: PolicySource, prefix: string, path: string): string | undefined {
+  const abs = resolve(source.cwd, path);
   for (const cwd of [source.cwd, realpathSync(source.cwd)]) {
     const fromCwd = relative(cwd, abs).replaceAll("\\", "/");
-    if (!isAbsolute(fromCwd) && !posix.normalize(posix.join(prefix, fromCwd)).startsWith("..")) return fromCwd;
+    if (!isAbsolute(fromCwd) && !/^\.\.(\/|$)/.test(posix.normalize(posix.join(prefix, fromCwd)))) return fromCwd;
   }
   return undefined;
 }
@@ -102,9 +102,24 @@ export function loadJudgingPolicy(source: PolicySource): JudgingPolicy {
   const tip = resolveCommit(source, source.baseRef);
   const target = source.headRef === undefined ? "HEAD" : resolveCommit(source, source.headRef);
   const prefix = gitText(source, ["rev-parse", "--show-prefix"], "Cannot locate the repository root").trim();
-  const policyPath = insideRepo(source, prefix);
-  // A policy kept outside the repository is not part of the change.
-  if (policyPath === undefined) return local();
+  const readTip = commitReader(source, tip, prefix);
+  // A key file outside the repository is not part of the change, so it has no base copy and is read from disk.
+  const trustFilesOf = (side: Omit<PolicySide, "files">): ReadonlyMap<string, string | null> =>
+    new Map(
+      trustAnchorPaths(side.policy, side.packs).flatMap((path): ReadonlyArray<readonly [string, string | null]> => {
+        const inRepo = insideRepo(source, prefix, path);
+        if (inRepo === undefined) return [];
+        const state = readTip(inRepo);
+        return [[path, state.kind === "text" ? state.text : null]];
+      }),
+    );
+
+  const policyPath = insideRepo(source, prefix, source.policyPath);
+  // A policy kept outside the repository is not part of the change, but a key file it names inside the repository can be.
+  if (policyPath === undefined) {
+    const own = local();
+    return { ...own, trustFiles: trustFilesOf(own) };
+  }
 
   const sideAt = (read: ReadFile, where: string): Omit<PolicySide, "files"> => {
     const policy = parseGatesPolicyYaml(textAt(read, policyPath, where));
@@ -113,12 +128,9 @@ export function loadJudgingPolicy(source: PolicySource): JudgingPolicy {
   const filesAt = (read: ReadFile, paths: ReadonlyArray<string>): ReadonlyMap<string, FileState> =>
     new Map(paths.filter((path) => !isAbsolute(path)).map((path) => [path, read(path)]));
 
-  const readTip = commitReader(source, tip, prefix);
   if (readTip(policyPath).kind === "absent") return local();
   const bar = sideAt(readTip, source.baseRef);
-  const trustFiles = new Map(
-    [...filesAt(readTip, trustAnchorPaths(bar.policy, bar.packs))].map(([path, state]) => [path, state.kind === "text" ? state.text : null]),
-  );
+  const trustFiles = trustFilesOf(bar);
 
   const fork = gitText(source, ["merge-base", tip, target], `No merge-base between ${source.baseRef} and ${source.headRef ?? "HEAD"}`).trim();
   const readFork = fork === tip ? readTip : commitReader(source, fork, prefix);

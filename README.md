@@ -136,7 +136,7 @@ jobs:
 | `agent` | no | `""` | Agent ID (`claude`, `codex`, `linear`, `pi`, `opencode`, or custom) for `linear:extension` `onBehalfOf` attribution. |
 | `model` | no | `""` | Optional model identifier (`<= 200` chars) for `linear:extension` `onBehalfOf` attribution (requires `agent`). |
 | `onboarding-url` | no | `""` | Optional URL for `launch-readiness/zero-flag-onboarding`. |
-| `mandate-proof` | no | `""` | Optional path to a `mandate-proof@1` or `MandateStamp` JSON file. |
+| `mandate-proof` | no | `""` | Optional path to a `mandate-proof@1` or `MandateStamp` JSON file. Its signer must be listed in the policy's `receipts.jwks_path`. |
 | `waiver-proof` | no | `""` | Optional path to a Mandate that waives one failed check on this pull request. Needs `base-ref` and a base policy with `receipts.jwks_path`. |
 | `receipts` | no | `""` | Optional path to a local JSON file or directory of stored gate receipts. |
 | `issue` | no | `""` | Optional issue key for receipt checks (defaults to PR branch/title or git branch). |

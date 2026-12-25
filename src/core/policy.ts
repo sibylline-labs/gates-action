@@ -37,6 +37,8 @@ export interface PolicyMandateRequirement {
   readonly jwks_path?: string;
   readonly expected_rp_id?: string;
   readonly expected_origin?: string;
+  readonly expected_org_id?: string;
+  readonly expected_issuer?: string;
 }
 
 export interface PolicyReceiptRequirement extends ReceiptSharedOptions {
@@ -127,6 +129,8 @@ function parseRequirement(raw: unknown, ctx: string): PolicyRequirement {
       ...(typeof raw.jwks_path === "string" ? { jwks_path: raw.jwks_path } : {}),
       ...(typeof raw.expected_rp_id === "string" ? { expected_rp_id: raw.expected_rp_id } : {}),
       ...(typeof raw.expected_origin === "string" ? { expected_origin: raw.expected_origin } : {}),
+      ...(typeof raw.expected_org_id === "string" ? { expected_org_id: raw.expected_org_id } : {}),
+      ...(typeof raw.expected_issuer === "string" ? { expected_issuer: raw.expected_issuer } : {}),
     };
   }
   throw new GatesError("policy_invalid", `${ctx} requirement object must specify pack, check, mandate, or receipt`);

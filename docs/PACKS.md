@@ -79,6 +79,7 @@ checks:
   - id: repo-security/release-mandate
     kind: mandate-verify
     proof_path: .gates/release-mandate.json
+    jwks_path: .gates/jwks.json        # or receipts.jwks_path in gates.yaml; one is required
     required_scope: "mandate:work:admin?work_ref=github:acme/repo"
     expected_rp_id: "example.com"
 

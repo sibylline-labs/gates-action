@@ -7,9 +7,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { MandateProofRef } from "../core/attestation";
-import { normalizeP256PublicJwk } from "../core/mandate-crypto";
 import { mandateScopeCovers, parseMandateScope } from "../core/mandate-scope";
-import { MANDATE_OFFLINE_PROOF_VERSION, verifyMandateOfflineProof, verifyMandateStamp } from "../core/mandate-verify";
+import { verifyPinnedMandate } from "./pinned-mandate";
 import type { CheckRunContext } from "./types";
 
 export interface WaiverRequirement {
@@ -63,30 +62,13 @@ function baseKeys(ctx: CheckRunContext): { readonly keys: ReadonlyArray<unknown>
 
 export async function verifyWaiverProof(doc: unknown, requirement: WaiverRequirement, ctx: CheckRunContext): Promise<MandateProofRef | undefined> {
   const jwks = baseKeys(ctx);
-  if (jwks === undefined || !isRecord(doc)) return undefined;
+  if (jwks === undefined) return undefined;
+  const { expected_org_id: orgId, expected_issuer: issuer } = ctx.receiptDefaults ?? {};
+  const pins = { jwks, ...(orgId !== undefined ? { orgId } : {}), ...(issuer !== undefined ? { issuer } : {}) };
   for (const workRef of workRefs(ctx)) {
     const requiredScope = `${requirement.act}&work_ref=${workRef}`;
-    if (doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
-      // An offline proof carries its own root key, so it counts only when the base ref already lists that key.
-      const root = normalizeP256PublicJwk(isRecord(doc.root) ? doc.root.public_key_jwk : undefined);
-      const pinned = root !== null && jwks.keys.map(normalizeP256PublicJwk).some((key) => key?.x === root.x && key.y === root.y);
-      if (!pinned) return undefined;
-      const now = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
-      const proof = await verifyMandateOfflineProof(doc, { requiredScope, ...(now !== undefined ? { now } : {}) });
-      if (proof.ok && proof.coveredBy !== null && names(proof.coveredBy, requiredScope) && !(requirement.undelegated && proof.depth > 0)) {
-        return { kind: MANDATE_OFFLINE_PROOF_VERSION, chain_digest: proof.chainDigest, root_digest: proof.rootDigest, scope: proof.coveredBy, depth: proof.depth };
-      }
-      continue;
-    }
-    // One issuer key set signs for many organisations, so a stamp counts only under a pinned organisation.
-    const expectedOrgId = ctx.receiptDefaults?.expected_org_id;
-    const expectedIssuer = ctx.receiptDefaults?.expected_issuer;
-    if (expectedOrgId === undefined) return undefined;
-    const stamp = await verifyMandateStamp(doc, jwks, { requiredScope, expectedOrgId, ...(expectedIssuer !== undefined ? { expectedIssuer } : {}) });
-    // A verified stamp's `id` and `root_id` are signed claims; they are equal only for a Mandate nobody delegated.
-    if (stamp.verified && names(stamp.scope, requiredScope) && !(requirement.undelegated && doc.id !== doc.root_id)) {
-      return { kind: "mandate-stamp@1", chain_digest: stamp.chain_digest, scope: stamp.scope, kid: stamp.kid, ...(stamp.iss !== undefined ? { issuer: stamp.iss } : {}) };
-    }
+    const res = await verifyPinnedMandate(doc, pins, { requiredScope }, ctx);
+    if (res.ok && names(res.proof.scope, requiredScope) && !(requirement.undelegated && res.delegated)) return res.proof;
   }
   return undefined;
 }
