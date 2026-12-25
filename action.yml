@@ -40,7 +40,7 @@ inputs:
     required: false
     default: ""
   mandate-proof:
-    description: Optional path to a mandate-proof@1 or MandateStamp JSON file for mandate-verify checks.
+    description: Optional path to a mandate-proof@1 or MandateStamp JSON file for mandate-verify checks. Its signer must be listed in the policy's receipts.jwks_path.
     required: false
     default: ""
   waiver-proof:

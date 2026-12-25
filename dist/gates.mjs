@@ -9563,7 +9563,9 @@ function parseRequirement(raw, ctx) {
       ...typeof raw.proof_env === "string" ? { proof_env: raw.proof_env } : {},
       ...typeof raw.jwks_path === "string" ? { jwks_path: raw.jwks_path } : {},
       ...typeof raw.expected_rp_id === "string" ? { expected_rp_id: raw.expected_rp_id } : {},
-      ...typeof raw.expected_origin === "string" ? { expected_origin: raw.expected_origin } : {}
+      ...typeof raw.expected_origin === "string" ? { expected_origin: raw.expected_origin } : {},
+      ...typeof raw.expected_org_id === "string" ? { expected_org_id: raw.expected_org_id } : {},
+      ...typeof raw.expected_issuer === "string" ? { expected_issuer: raw.expected_issuer } : {}
     };
   }
   throw new GatesError("policy_invalid", `${ctx} requirement object must specify pack, check, mandate, or receipt`);
@@ -10256,6 +10258,41 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
   };
 }
 
+// src/runner/pinned-mandate.ts
+var isRecord10 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var rejected = (detail) => ({ ok: false, code: "mandate_verification_failed", detail });
+async function verifyPinnedMandate(doc, pins, terms, ctx) {
+  if (isRecord10(doc) && doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
+    const root = normalizeP256PublicJwk(isRecord10(doc.root) ? doc.root.public_key_jwk : undefined);
+    const keys = isRecord10(pins.jwks) && Array.isArray(pins.jwks.keys) ? pins.jwks.keys.map(normalizeP256PublicJwk) : [];
+    if (root === null || !keys.some((key) => key?.x === root.x && key.y === root.y)) {
+      return rejected("Mandate proof rejected (untrusted_root): its root key is not in the pinned key set");
+    }
+    const now = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
+    const res = await verifyMandateOfflineProof(doc, { ...terms, ...now !== undefined && Number.isFinite(now) ? { now } : {} });
+    if (!res.ok)
+      return rejected(`Mandate proof rejected (${res.code}): ${res.detail}`);
+    const proof = { chain_digest: res.chainDigest, root_digest: res.rootDigest, scope: res.coveredBy ?? res.scopes[0], depth: res.depth };
+    return { ok: true, proof: { kind: MANDATE_OFFLINE_PROOF_VERSION, ...proof }, delegated: res.depth > 0 };
+  }
+  const stamp = await verifyMandateStamp(doc, pins.jwks, {
+    ...terms.requiredScope !== undefined ? { requiredScope: terms.requiredScope } : {},
+    ...pins.orgId !== undefined ? { expectedOrgId: pins.orgId } : {},
+    ...pins.issuer !== undefined ? { expectedIssuer: pins.issuer } : {}
+  });
+  if (!stamp.verified)
+    return rejected(`MandateStamp rejected (${stamp.reason})`);
+  if (pins.orgId === undefined) {
+    const detail = "No organisation is pinned for this MandateStamp: set receipts.expected_org_id in the policy, or expected_org_id on the rule or check";
+    return { ok: false, code: "mandate_pin_missing", detail };
+  }
+  return {
+    ok: true,
+    proof: { kind: "mandate-stamp@1", chain_digest: stamp.chain_digest, scope: stamp.scope, kid: stamp.kid, ...stamp.iss !== undefined ? { issuer: stamp.iss } : {} },
+    delegated: isRecord10(doc) && doc.id !== doc.root_id
+  };
+}
+
 // src/runner/trust-file.ts
 import { existsSync as existsSync7, readFileSync as readFileSync5 } from "node:fs";
 import { resolve as resolve5 } from "node:path";
@@ -10273,7 +10310,6 @@ function readTrustFile(path, ctx) {
 }
 
 // src/runner/mandate-check.ts
-var isRecord10 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function loadJsonFromPath(path) {
   if (!existsSync8(path))
     return { ok: false, error: `File not found: ${path}` };
@@ -10333,79 +10369,35 @@ async function runMandateVerifyCheck(check, ctx) {
       }
     };
   }
-  if (check.jwks_path !== undefined || isRecord10(doc) && typeof doc.attestation === "string" && doc.version === undefined) {
-    const jwksRes = check.jwks_path !== undefined ? readTrustFile(check.jwks_path, ctx) : { ok: true, data: null };
-    if (!jwksRes.ok) {
-      return {
-        verdict: "fail",
-        evidence: {
-          kind: "mandate-verify",
-          summary: jwksRes.error,
-          diagnostics: [{ code: "mandate_verification_failed", severity: "error", message: jwksRes.error }]
-        }
-      };
-    }
-    const stampCheck = await verifyMandateStamp(doc, jwksRes.data, {
-      ...check.required_scope !== undefined ? { requiredScope: check.required_scope } : {},
-      ...check.expected_org_id !== undefined ? { expectedOrgId: check.expected_org_id } : {},
-      ...check.expected_issuer !== undefined ? { expectedIssuer: check.expected_issuer } : {}
-    });
-    if (!stampCheck.verified) {
-      return {
-        verdict: "fail",
-        evidence: {
-          kind: "mandate-verify",
-          summary: `MandateStamp rejected (${stampCheck.reason})`,
-          diagnostics: [{ code: "mandate_verification_failed", severity: "error", message: `Stamp verification failed: ${stampCheck.reason}` }]
-        }
-      };
-    }
-    return {
-      verdict: "pass",
-      mandateProof: {
-        kind: "mandate-stamp@1",
-        chain_digest: stampCheck.chain_digest,
-        scope: stampCheck.scope,
-        kid: stampCheck.kid,
-        ...stampCheck.iss !== undefined ? { issuer: stampCheck.iss } : {}
-      },
-      evidence: {
-        kind: "mandate-verify",
-        summary: `Verified MandateStamp (kid=${stampCheck.kid})`,
-        details: { kind: "mandate-stamp@1", kid: stampCheck.kid, chain_digest: stampCheck.chain_digest }
-      }
-    };
+  const defaults = ctx.receiptDefaults;
+  const refuse = (code, detail) => ({
+    verdict: "fail",
+    evidence: { kind: "mandate-verify", summary: detail, diagnostics: [{ code, severity: "error", message: detail }] }
+  });
+  const jwksPath = check.jwks_path ?? defaults?.jwks_path;
+  if (jwksPath === undefined) {
+    return refuse("mandate_pin_missing", "No trusted key set is pinned: set receipts.jwks_path in the policy, or jwks_path on the rule or check");
   }
-  const nowOverride = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
-  const offline = await verifyMandateOfflineProof(doc, {
+  const jwks = readTrustFile(jwksPath, ctx);
+  if (!jwks.ok)
+    return refuse("mandate_verification_failed", jwks.error);
+  const orgId = check.expected_org_id ?? defaults?.expected_org_id;
+  const issuer = check.expected_issuer ?? defaults?.expected_issuer;
+  const res = await verifyPinnedMandate(doc, { jwks: jwks.data, ...orgId !== undefined ? { orgId } : {}, ...issuer !== undefined ? { issuer } : {} }, {
     ...check.required_scope !== undefined ? { requiredScope: check.required_scope } : {},
     ...check.expected_rp_id !== undefined ? { expectedRpId: check.expected_rp_id } : {},
-    ...check.expected_origin !== undefined ? { expectedOrigin: check.expected_origin } : {},
-    ...nowOverride !== undefined && Number.isFinite(nowOverride) ? { now: nowOverride } : {}
-  });
-  if (!offline.ok) {
-    return {
-      verdict: "fail",
-      evidence: {
-        kind: "mandate-verify",
-        summary: `Mandate proof rejected (${offline.code}): ${offline.detail}`,
-        diagnostics: [{ code: "mandate_verification_failed", severity: "error", message: `${offline.code}: ${offline.detail}` }]
-      }
-    };
-  }
+    ...check.expected_origin !== undefined ? { expectedOrigin: check.expected_origin } : {}
+  }, ctx);
+  if (!res.ok)
+    return refuse(res.code, res.detail);
+  const { proof } = res;
   return {
     verdict: "pass",
-    mandateProof: {
-      kind: MANDATE_OFFLINE_PROOF_VERSION,
-      chain_digest: offline.chainDigest,
-      root_digest: offline.rootDigest,
-      scope: offline.coveredBy ?? offline.scopes[0],
-      depth: offline.depth
-    },
+    mandateProof: proof,
     evidence: {
       kind: "mandate-verify",
-      summary: `Verified ${MANDATE_OFFLINE_PROOF_VERSION} (depth=${offline.depth})`,
-      details: { depth: offline.depth, chain_digest: offline.chainDigest, root_digest: offline.rootDigest }
+      summary: proof.kid !== undefined ? `Verified MandateStamp (kid=${proof.kid})` : `Verified ${proof.kind} (depth=${proof.depth})`,
+      details: { ...proof }
     }
   };
 }
@@ -10983,30 +10975,15 @@ function baseKeys(ctx) {
 }
 async function verifyWaiverProof(doc, requirement, ctx) {
   const jwks = baseKeys(ctx);
-  if (jwks === undefined || !isRecord13(doc))
+  if (jwks === undefined)
     return;
+  const { expected_org_id: orgId, expected_issuer: issuer } = ctx.receiptDefaults ?? {};
+  const pins = { jwks, ...orgId !== undefined ? { orgId } : {}, ...issuer !== undefined ? { issuer } : {} };
   for (const workRef of workRefs(ctx)) {
     const requiredScope = `${requirement.act}&work_ref=${workRef}`;
-    if (doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
-      const root = normalizeP256PublicJwk(isRecord13(doc.root) ? doc.root.public_key_jwk : undefined);
-      const pinned = root !== null && jwks.keys.map(normalizeP256PublicJwk).some((key) => key?.x === root.x && key.y === root.y);
-      if (!pinned)
-        return;
-      const now = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
-      const proof = await verifyMandateOfflineProof(doc, { requiredScope, ...now !== undefined ? { now } : {} });
-      if (proof.ok && proof.coveredBy !== null && names(proof.coveredBy, requiredScope) && !(requirement.undelegated && proof.depth > 0)) {
-        return { kind: MANDATE_OFFLINE_PROOF_VERSION, chain_digest: proof.chainDigest, root_digest: proof.rootDigest, scope: proof.coveredBy, depth: proof.depth };
-      }
-      continue;
-    }
-    const expectedOrgId = ctx.receiptDefaults?.expected_org_id;
-    const expectedIssuer = ctx.receiptDefaults?.expected_issuer;
-    if (expectedOrgId === undefined)
-      return;
-    const stamp = await verifyMandateStamp(doc, jwks, { requiredScope, expectedOrgId, ...expectedIssuer !== undefined ? { expectedIssuer } : {} });
-    if (stamp.verified && names(stamp.scope, requiredScope) && !(requirement.undelegated && doc.id !== doc.root_id)) {
-      return { kind: "mandate-stamp@1", chain_digest: stamp.chain_digest, scope: stamp.scope, kid: stamp.kid, ...stamp.iss !== undefined ? { issuer: stamp.iss } : {} };
-    }
+    const res = await verifyPinnedMandate(doc, pins, { requiredScope }, ctx);
+    if (res.ok && names(res.proof.scope, requiredScope) && !(requirement.undelegated && res.delegated))
+      return res.proof;
   }
   return;
 }
@@ -11206,6 +11183,13 @@ function receiptsByGate(rule) {
   }
   return out;
 }
+var MANDATE_PINS = ["jwks_path", "expected_org_id", "expected_issuer"];
+function pinsOnlyAdded(base, head, bDef, hDef) {
+  const bare = (req) => ({ ...req, jwks_path: null, expected_org_id: null, expected_issuer: null });
+  if (head === undefined || !same(bare(base), bare(head)))
+    return false;
+  return MANDATE_PINS.every((pin) => orderField("expected", base[pin] ?? bDef[pin], head[pin] ?? hDef[pin]) !== "wider");
+}
 var namedChecks = (rule) => rule.require.flatMap((req) => req.kind === "pack" ? [req.pack] : req.kind === "check" ? [req.check] : []);
 function classifyRequire(base, head, bDef, hDef, emit) {
   const lost = minus(namedChecks(base), namedChecks(head));
@@ -11217,7 +11201,7 @@ function classifyRequire(base, head, bDef, hDef, emit) {
   const mandates = (rule) => rule.require.filter((req) => req.kind === "mandate");
   const [bm, hm] = [mandates(base), mandates(head)];
   if (!same(bm, hm))
-    emit("require.mandate", same(bm, hm.slice(0, bm.length)) ? "tighter" : "wider", "mandate requirements changed");
+    emit("require.mandate", bm.every((req, i) => pinsOnlyAdded(req, hm[i], bDef, hDef)) ? "tighter" : "wider", "mandate requirements changed");
   const heads = receiptsByGate(head);
   const bases = receiptsByGate(base);
   for (const [gate, b] of bases) {
@@ -11389,11 +11373,11 @@ function textAt(read, path, where) {
     throw unresolved(`${path} at ${where} is ${state.kind === "absent" ? "missing" : "a symlink"}`);
   return state.text;
 }
-function insideRepo(source, prefix) {
-  const abs = resolve9(source.cwd, source.policyPath);
+function insideRepo(source, prefix, path) {
+  const abs = resolve9(source.cwd, path);
   for (const cwd of [source.cwd, realpathSync2(source.cwd)]) {
     const fromCwd = relative4(cwd, abs).replaceAll("\\", "/");
-    if (!isAbsolute(fromCwd) && !posix.normalize(posix.join(prefix, fromCwd)).startsWith(".."))
+    if (!isAbsolute(fromCwd) && !/^\.\.(\/|$)/.test(posix.normalize(posix.join(prefix, fromCwd))))
       return fromCwd;
   }
   return;
@@ -11412,19 +11396,28 @@ function loadJudgingPolicy(source) {
   const tip = resolveCommit(source, source.baseRef);
   const target = source.headRef === undefined ? "HEAD" : resolveCommit(source, source.headRef);
   const prefix = gitText(source, ["rev-parse", "--show-prefix"], "Cannot locate the repository root").trim();
-  const policyPath = insideRepo(source, prefix);
-  if (policyPath === undefined)
-    return local();
+  const readTip = commitReader(source, tip, prefix);
+  const trustFilesOf = (side) => new Map(trustAnchorPaths(side.policy, side.packs).flatMap((path) => {
+    const inRepo = insideRepo(source, prefix, path);
+    if (inRepo === undefined)
+      return [];
+    const state = readTip(inRepo);
+    return [[path, state.kind === "text" ? state.text : null]];
+  }));
+  const policyPath = insideRepo(source, prefix, source.policyPath);
+  if (policyPath === undefined) {
+    const own = local();
+    return { ...own, trustFiles: trustFilesOf(own) };
+  }
   const sideAt = (read, where) => {
     const policy = parseGatesPolicyYaml(textAt(read, policyPath, where));
     return { policy, packs: policy.packs.map((ref) => getBuiltinPack(ref) ?? parseCheckPackYaml(textAt(read, ref, where))) };
   };
   const filesAt = (read, paths) => new Map(paths.filter((path) => !isAbsolute(path)).map((path) => [path, read(path)]));
-  const readTip = commitReader(source, tip, prefix);
   if (readTip(policyPath).kind === "absent")
     return local();
   const bar = sideAt(readTip, source.baseRef);
-  const trustFiles = new Map([...filesAt(readTip, trustAnchorPaths(bar.policy, bar.packs))].map(([path, state]) => [path, state.kind === "text" ? state.text : null]));
+  const trustFiles = trustFilesOf(bar);
   const fork = gitText(source, ["merge-base", tip, target], `No merge-base between ${source.baseRef} and ${source.headRef ?? "HEAD"}`).trim();
   const readFork = fork === tip ? readTip : commitReader(source, fork, prefix);
   if (readFork(policyPath).kind === "absent")
@@ -11611,16 +11604,8 @@ async function evaluateGates(options) {
     if (req.pack === MONOTONE_PACK) {
       result = await runMonotoneCheck(deltas, options.waiverProofPath, runCtx);
     } else if (req.mandate !== undefined) {
-      result = await runMandateVerifyCheck({
-        id: req.check_id,
-        kind: "mandate-verify",
-        required_scope: req.mandate.scope,
-        ...req.mandate.proof_path !== undefined ? { proof_path: req.mandate.proof_path } : {},
-        ...req.mandate.proof_env !== undefined ? { proof_env: req.mandate.proof_env } : {},
-        ...req.mandate.jwks_path !== undefined ? { jwks_path: req.mandate.jwks_path } : {},
-        ...req.mandate.expected_rp_id !== undefined ? { expected_rp_id: req.mandate.expected_rp_id } : {},
-        ...req.mandate.expected_origin !== undefined ? { expected_origin: req.mandate.expected_origin } : {}
-      }, runCtx);
+      const { kind: _ignoredKind, scope, ...mandateFields } = req.mandate;
+      result = await runMandateVerifyCheck({ id: req.check_id, kind: "mandate-verify", required_scope: scope, ...mandateFields }, runCtx);
     } else if (req.receipt !== undefined) {
       const { kind: _ignoredKind, ...receiptFields } = req.receipt;
       result = await runReceiptVerifyCheck({ id: req.check_id, kind: "receipt-verify", ...receiptFields }, runCtx);

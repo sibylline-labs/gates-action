@@ -6,7 +6,7 @@
 
 import { canonicalJson } from "./canonical";
 import type { CheckPackV1 } from "./check-pack";
-import type { GatesPolicyV2, PolicyReceiptRequirement, PolicyRule, PolicyRuleWhen } from "./policy";
+import type { GatesPolicyV2, PolicyMandateRequirement, PolicyReceiptRequirement, PolicyRule, PolicyRuleWhen } from "./policy";
 import { mergeReceiptOptions, type PolicyReceiptsConfig, type ReceiptSharedOptions } from "./receipt-config";
 import { classifyVocabulary } from "./vocabulary";
 
@@ -143,6 +143,15 @@ function receiptsByGate(rule: PolicyRule): ReadonlyMap<string, PolicyReceiptRequ
   return out;
 }
 
+const MANDATE_PINS = ["jwks_path", "expected_org_id", "expected_issuer"] as const;
+
+/** Adding a pin where none applied only narrows who can sign; any other edit has no order. */
+function pinsOnlyAdded(base: PolicyMandateRequirement, head: PolicyMandateRequirement | undefined, bDef: ReceiptSharedOptions, hDef: ReceiptSharedOptions): boolean {
+  const bare = (req: PolicyMandateRequirement) => ({ ...req, jwks_path: null, expected_org_id: null, expected_issuer: null });
+  if (head === undefined || !same(bare(base), bare(head))) return false;
+  return MANDATE_PINS.every((pin) => orderField("expected", base[pin] ?? bDef[pin], head[pin] ?? hDef[pin]) !== "wider");
+}
+
 const namedChecks = (rule: PolicyRule): ReadonlyArray<string> =>
   rule.require.flatMap((req) => (req.kind === "pack" ? [req.pack] : req.kind === "check" ? [req.check] : []));
 
@@ -152,10 +161,10 @@ function classifyRequire(base: PolicyRule, head: PolicyRule, bDef: ReceiptShared
   if (lost.length > 0) emit("require", "wider", `removed ${lost.join(", ")}`);
   if (gained.length > 0) emit("require", "tighter", `added ${gained.join(", ")}`);
 
-  // One rule runs only its first mandate requirement, so base's list must stay a prefix of head's.
+  // One rule runs only its first mandate requirement, so base's list must stay a prefix of head's, apart from added pins.
   const mandates = (rule: PolicyRule) => rule.require.filter((req) => req.kind === "mandate");
   const [bm, hm] = [mandates(base), mandates(head)];
-  if (!same(bm, hm)) emit("require.mandate", same(bm, hm.slice(0, bm.length)) ? "tighter" : "wider", "mandate requirements changed");
+  if (!same(bm, hm)) emit("require.mandate", bm.every((req, i) => pinsOnlyAdded(req, hm[i], bDef, hDef)) ? "tighter" : "wider", "mandate requirements changed");
 
   const heads = receiptsByGate(head);
   const bases = receiptsByGate(base);
