@@ -140,7 +140,7 @@ jobs:
 | `waiver-proof` | no | `""` | Optional path to a verified Mandate proof waiving a failed check. |
 | `receipts` | no | `""` | Optional path to a local JSON file or directory of stored gate receipts. |
 | `issue` | no | `""` | Optional issue key for receipt checks (defaults to PR branch/title or git branch). |
-| `base-ref` | no | `""` | Optional git base ref for policy path-rule diff matching. |
+| `base-ref` | no | `""` | Optional git base ref. Its policy judges the change, [widening that policy fails](docs/ARCHITECTURE.md#policy-changes-are-monotone), and path rules match the diff from it. Needs `fetch-depth: 0`. |
 | `labels` | no | `""` | Comma-separated PR labels for policy matching. |
 | `surface` | no | `""` | Comma-separated surface tags for policy matching. |
 

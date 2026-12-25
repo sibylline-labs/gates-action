@@ -1,6 +1,6 @@
 /**
  * Deterministic `evaluateGates()` orchestrator:
- *  - loads gates-policy@2 (gates.yaml) and/or explicit check-pack@1 references
+ *  - loads gates-policy@2 (gates.yaml, from the base ref when one is given) and/or explicit check-pack@1 references
  *  - resolves git context (subject_sha, branch, changedFiles, actor)
  *  - evaluates matched rules in deterministic check_id order
  *  - executes built-in and declarative checks (`shell`, `ast-grep`, `http-probe`, `mandate-verify`)
@@ -8,7 +8,6 @@
  *  - emits content-addressed, secret-redacted `gate-attestation@2` bundle
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   buildAttestationBundle,
@@ -19,18 +18,14 @@ import {
 } from "../core/attestation";
 import type { CheckDefinition, CheckPackV1 } from "../core/check-pack";
 import { GatesError } from "../core/errors";
-import {
-  evaluatePolicyRules,
-  parseGatesPolicyYaml,
-  policySha256,
-  type GatesPolicyV2,
-  type ResolvedCheckRequirement,
-} from "../core/policy";
+import { evaluatePolicyRules, policySha256, type ResolvedCheckRequirement } from "../core/policy";
 import { loadCheckPack, runBuiltinCheck } from "../packs/index";
 import { runAstGrepCheck } from "./ast-grep-check";
 import { resolveGitContext } from "./exec";
 import { runHttpProbeCheck } from "./http-probe-check";
 import { runMandateVerifyCheck } from "./mandate-check";
+import { MONOTONE_CHECK_ID, MONOTONE_PACK, runMonotoneCheck } from "./monotone-check";
+import { loadJudgingPolicy } from "./policy-base";
 import { runReceiptVerifyCheck } from "./receipt-check";
 import { runShellCheck } from "./shell-check";
 import type { CheckExecutionResult, CheckRunContext, ReceiptCacheEntry } from "./types";
@@ -112,8 +107,7 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
   const loadedPacks = new Map<string, CheckPackV1>();
   const checkDefs = new Map<string, { pack: string; def: CheckDefinition }>();
 
-  const registerPack = (ref: string): CheckPackV1 => {
-    const pack = loadCheckPack(ref, cwd);
+  const registerPack = (pack: CheckPackV1): CheckPackV1 => {
     loadedPacks.set(pack.pack, pack);
     for (const def of pack.checks) {
       checkDefs.set(def.id, { pack: pack.pack, def });
@@ -121,24 +115,23 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
     return pack;
   };
 
-  let policy: GatesPolicyV2 | undefined;
-  let policySha: string | undefined;
-
-  if (options.policyPath !== undefined) {
-    const absPolicy = resolve(cwd, options.policyPath);
-    if (!existsSync(absPolicy)) {
-      throw new GatesError("policy_not_found", `Policy file not found: ${absPolicy}`);
-    }
-    policy = parseGatesPolicyYaml(readFileSync(absPolicy, "utf8"));
-    policySha = await policySha256(policy);
-    for (const packRef of policy.packs) {
-      registerPack(packRef);
-    }
-  }
+  const judging =
+    options.policyPath !== undefined
+      ? loadJudgingPolicy({
+          cwd,
+          policyPath: options.policyPath,
+          env,
+          ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}),
+          ...(options.headRef !== undefined ? { headRef: options.headRef } : {}),
+        })
+      : undefined;
+  const policy = judging?.policy;
+  const policySha = policy !== undefined ? await policySha256(policy) : undefined;
+  for (const pack of judging?.packs ?? []) registerPack(pack);
 
   const explicitPacks: Array<CheckPackV1> = [];
   for (const packRef of options.packs ?? []) {
-    explicitPacks.push(registerPack(packRef));
+    explicitPacks.push(registerPack(loadCheckPack(packRef, cwd)));
   }
 
   if (policy === undefined && explicitPacks.length === 0) {
@@ -157,6 +150,10 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
     env,
   });
 
+  if (policy !== undefined && gitCtx.diffFailed) {
+    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}; path rules would match nothing`);
+  }
+
   const requiredMap = new Map<string, ResolvedCheckRequirement>();
   if (policy !== undefined) {
     const resolved = evaluatePolicyRules(policy, loadedPacks, {
@@ -174,6 +171,9 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
       }
     }
   }
+
+  const deltas = judging?.deltas ?? [];
+  if (deltas.length > 0) requiredMap.set(MONOTONE_CHECK_ID, { check_id: MONOTONE_CHECK_ID, pack: MONOTONE_PACK, rule_ids: [] });
 
   const filterSet =
     options.checkFilter !== undefined && options.checkFilter.length > 0
@@ -196,13 +196,16 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
     ...(options.receiptStoreUrl !== undefined ? { receiptStoreUrl: options.receiptStoreUrl } : {}),
     ...(policy?.receipts !== undefined ? { receiptDefaults: policy.receipts } : {}),
     receiptCache: new Map<string, ReceiptCacheEntry>(),
+    ...(judging?.trustFiles !== undefined ? { trustFiles: judging.trustFiles } : {}),
     env,
   };
 
   const attestations: Array<GateAttestationV2> = [];
   for (const req of plan) {
     let result: CheckExecutionResult;
-    if (req.mandate !== undefined) {
+    if (req.pack === MONOTONE_PACK) {
+      result = await runMonotoneCheck(deltas, options.waiverProofPath, runCtx);
+    } else if (req.mandate !== undefined) {
       result = await runMandateVerifyCheck(
         {
           id: req.check_id,
@@ -228,7 +231,8 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
       result = await executeCheckDefinition(entry.def, cfg, runCtx);
     }
 
-    if (result.verdict === "fail" && options.waiverProofPath !== undefined) {
+    // The generic waiver scopes are delegable, so they never cover a policy widening.
+    if (result.verdict === "fail" && req.pack !== MONOTONE_PACK && options.waiverProofPath !== undefined) {
       const waiver = await tryApplyMandateWaiver(req.check_id, options.waiverProofPath, runCtx);
       if (waiver.waived) {
         result = {

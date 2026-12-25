@@ -11,6 +11,7 @@ import {
   verifyMandateOfflineProof,
   verifyMandateStamp,
 } from "../core/mandate-verify";
+import { readTrustFile } from "./trust-file";
 import type { CheckExecutionResult, CheckRunContext } from "./types";
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -82,7 +83,7 @@ export async function runMandateVerifyCheck(
 
   // Tier 2 MandateStamp (when jwks_path is set or document looks like a stamp)
   if (check.jwks_path !== undefined || (isRecord(doc) && typeof doc.attestation === "string" && doc.version === undefined)) {
-    const jwksRes = check.jwks_path !== undefined ? loadJsonFromPath(resolve(ctx.cwd, check.jwks_path)) : { ok: true as const, data: null };
+    const jwksRes = check.jwks_path !== undefined ? readTrustFile(check.jwks_path, ctx) : { ok: true as const, data: null };
     if (!jwksRes.ok) {
       return {
         verdict: "fail",

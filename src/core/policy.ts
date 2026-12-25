@@ -8,6 +8,7 @@ import { canonicalJson, sha256Hex } from "./canonical";
 import { CHECK_ID_RE, PACK_REF_RE, type CheckPackV1 } from "./check-pack";
 import { GatesError } from "./errors";
 import { matchesGlobList } from "./glob";
+import { validatePolicySurfaces, type PolicySurface } from "./policy-surfaces";
 import {
   GATE_NAME_RE,
   mergeReceiptOptions,
@@ -60,6 +61,7 @@ export interface GatesPolicyV2 {
   readonly packs: ReadonlyArray<string>;
   readonly config: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly receipts?: PolicyReceiptsConfig;
+  readonly surfaces?: Readonly<Record<string, PolicySurface>>;
   readonly rules: ReadonlyArray<PolicyRule>;
 }
 
@@ -168,6 +170,7 @@ export function validateGatesPolicy(raw: unknown): GatesPolicyV2 {
     }
   }
   const receipts = raw.receipts !== undefined ? validatePolicyReceiptsConfig(raw.receipts) : undefined;
+  const surfaces = raw.surfaces !== undefined ? validatePolicySurfaces(raw.surfaces) : undefined;
   if (!Array.isArray(raw.rules) || raw.rules.length === 0) {
     throw new GatesError("policy_invalid", "rules must be a non-empty array");
   }
@@ -189,7 +192,7 @@ export function validateGatesPolicy(raw: unknown): GatesPolicyV2 {
     const require = item.require.map((req, rIdx) => parseRequirement(req, `${ctx}.require[${rIdx}]`));
     return { id: item.id, when, require };
   });
-  return { schema: GATES_POLICY_SCHEMA, packs, config, ...(receipts !== undefined ? { receipts } : {}), rules };
+  return { schema: GATES_POLICY_SCHEMA, packs, config, ...(receipts !== undefined ? { receipts } : {}), ...(surfaces !== undefined ? { surfaces } : {}), rules };
 }
 
 export function parseGatesPolicyYaml(source: string): GatesPolicyV2 {

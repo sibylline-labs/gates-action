@@ -39,6 +39,8 @@ export interface CommandOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly timeoutMs?: number;
   readonly maxOutputBytes?: number;
+  /** Return stdout byte for byte: no ANSI stripping, line-ending repair, or truncation. */
+  readonly raw?: boolean;
 }
 
 export interface CommandResult {
@@ -68,7 +70,7 @@ export function runCommand(argv: ReadonlyArray<string>, options: CommandOptions)
   const timedOut = err?.code === "ETIMEDOUT" || res.signal === "SIGTERM";
   const notFound = err?.code === "ENOENT";
   const cap = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
-  const stdout = truncateOutput(res.stdout ?? "", cap);
+  const stdout = options.raw === true ? (res.stdout ?? "") : truncateOutput(res.stdout ?? "", cap);
   const stderr = truncateOutput(
     res.stderr ?? (err !== undefined && !notFound && !timedOut ? err.message : ""),
     cap,
@@ -114,6 +116,8 @@ export interface GitContext {
   readonly subjectSha: string;
   readonly branch?: string;
   readonly changedFiles: ReadonlyArray<string>;
+  /** The base diff could not be computed, so `changedFiles` is empty for want of an answer. */
+  readonly diffFailed: boolean;
   readonly actor: string;
 }
 
@@ -144,6 +148,7 @@ export async function resolveGitContext(options: {
   let branch: string | undefined;
   let changedFiles: Array<string>;
   let subjectSha: string;
+  let diffFailed = false;
   let actor = options.actorOverride ?? options.env.GITHUB_ACTOR ?? "";
 
   if (isGitRepo) {
@@ -162,12 +167,15 @@ export async function resolveGitContext(options: {
       changedFiles = [...options.explicitFiles];
     } else if (options.baseRef !== undefined && options.baseRef.length > 0) {
       const target = options.headRef ?? "HEAD";
-      const diff = runCommand(["git", "diff", "--name-only", `${options.baseRef}...${target}`], {
+      // `--no-renames` lists a moved file under its old path too, and `-z` keeps non-ASCII paths unquoted.
+      const diff = runCommand(["git", "diff", "--name-only", "--no-renames", "-z", `${options.baseRef}...${target}`], {
         cwd: options.cwd,
         env: options.env,
         timeoutMs: 15_000,
+        raw: true,
       });
-      changedFiles = diff.status === 0 ? diff.stdout.split("\n").filter(Boolean) : [];
+      diffFailed = diff.status !== 0;
+      changedFiles = !diffFailed ? diff.stdout.split("\0").filter(Boolean) : [];
     } else {
       const ls = runCommand(["git", "ls-files"], { cwd: options.cwd, env: options.env, timeoutMs: 15_000 });
       changedFiles = ls.status === 0 ? ls.stdout.split("\n").filter(Boolean) : [];
@@ -183,6 +191,7 @@ export async function resolveGitContext(options: {
     subjectSha,
     ...(branch !== undefined ? { branch } : {}),
     changedFiles: [...new Set(changedFiles)].sort(),
+    diffFailed,
     actor,
   };
 }
