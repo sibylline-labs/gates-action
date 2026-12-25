@@ -4,7 +4,7 @@
  *  - resolves git context (subject_sha, branch, changedFiles, actor)
  *  - evaluates matched rules in deterministic check_id order
  *  - executes built-in and declarative checks (`shell`, `ast-grep`, `http-probe`, `mandate-verify`)
- *  - optionally applies cryptographically verified Mandate waivers on failure
+ *  - optionally applies a Mandate waiver on failure, verified against the base ref's keys
  *  - emits content-addressed, secret-redacted `gate-attestation@2` bundle
  */
 
@@ -29,6 +29,7 @@ import { loadJudgingPolicy } from "./policy-base";
 import { runReceiptVerifyCheck } from "./receipt-check";
 import { runShellCheck } from "./shell-check";
 import type { CheckExecutionResult, CheckRunContext, ReceiptCacheEntry } from "./types";
+import { readWaiverProof, verifyWaiverProof } from "./waiver-proof";
 
 export interface EvaluateGatesOptions {
   readonly cwd: string;
@@ -50,34 +51,14 @@ export interface EvaluateGatesOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
-async function tryApplyMandateWaiver(
-  checkId: string,
-  waiverProofPath: string,
-  ctx: CheckRunContext,
-): Promise<{ readonly waived: true; readonly proof: MandateProofRef; readonly reason: string } | { readonly waived: false }> {
-  const candidates = [
-    `mandate:gate:skip?gate=${checkId}`,
-    `mandate:gate:waive_evidence?requirement=${checkId}`,
-  ];
-  for (const requiredScope of candidates) {
-    const res = await runMandateVerifyCheck(
-      {
-        id: `waiver/${checkId}`,
-        kind: "mandate-verify",
-        proof_path: waiverProofPath,
-        required_scope: requiredScope,
-      },
-      ctx,
-    );
-    if (res.verdict === "pass" && res.mandateProof !== undefined) {
-      return {
-        waived: true,
-        proof: res.mandateProof,
-        reason: `Waived by verified Mandate proof (${res.mandateProof.scope})`,
-      };
-    }
+/** The Mandate that waives this one check on this pull request, if the proof is one. */
+async function findMandateWaiver(checkId: string, waiverProofPath: string, ctx: CheckRunContext): Promise<MandateProofRef | undefined> {
+  const doc = readWaiverProof(waiverProofPath, ctx);
+  for (const act of [`mandate:gate:skip?gate=${checkId}`, `mandate:gate:waive_evidence?requirement=${checkId}`]) {
+    const proof = await verifyWaiverProof(doc, { act, undelegated: true }, ctx);
+    if (proof !== undefined) return proof;
   }
-  return { waived: false };
+  return undefined;
 }
 
 async function executeCheckDefinition(
@@ -233,13 +214,13 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
 
     // The generic waiver scopes are delegable, so they never cover a policy widening.
     if (result.verdict === "fail" && req.pack !== MONOTONE_PACK && options.waiverProofPath !== undefined) {
-      const waiver = await tryApplyMandateWaiver(req.check_id, options.waiverProofPath, runCtx);
-      if (waiver.waived) {
+      const waiver = await findMandateWaiver(req.check_id, options.waiverProofPath, runCtx);
+      if (waiver !== undefined) {
         result = {
           verdict: "waived",
           evidence: result.evidence,
-          mandateProof: waiver.proof,
-          waiverReason: waiver.reason,
+          mandateProof: waiver,
+          waiverReason: `Waived by verified Mandate proof (${waiver.scope})`,
           ...(result.legacyReceipt !== undefined ? { legacyReceipt: result.legacyReceipt } : {}),
         };
       }

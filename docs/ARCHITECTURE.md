@@ -48,7 +48,16 @@ Maps repository context (`changedFiles`, `labels`, `surfaces`, `branch`) to requ
 - Matched rules union their requirements, deduplicate by `check_id`, merge duplicate `receipt:<gate>` requirements monotonically (`allow_skipped: false` and `require_human_grant: true` dominate; conflicting sources fail closed), record sorted `rule_ids`, and execute checks in lexicographical `check_id` order.
 - Optional top-level `receipts:` sets shared defaults (`path` or `store_url`, `token_env`, `issue`, `jwks_path`) for `receipt:<gate>` rules; raw `token` literals are forbidden in YAML.
 - Unknown packs, unknown check IDs, duplicate YAML keys, or oversized manifests (> 256 KiB) fail closed.
-- Failed checks can only transition to `waived` when a cryptographically verified Mandate proof covering `mandate:gate:skip?gate=<check_id>` or `mandate:gate:waive_evidence?requirement=<check_id>` is supplied via `--waiver-proof`.
+- A failed check becomes `waived` only under a Mandate for that check on that change, supplied via `--waiver-proof` (see [Waiving a failed check](#waiving-a-failed-check)).
+
+### Waiving a failed check
+
+`--waiver-proof <file>` waives one check on one pull request. The Mandate's signed scope must be `mandate:gate:skip?gate=<check_id>&work_ref=<ref>` or `mandate:gate:waive_evidence?requirement=<check_id>&work_ref=<ref>`, where `<ref>` is `github:<owner>/<repo>/pull/<n>` (or `linear:<issue>` when `--issue` is a tracker key).
+
+- It is verified against `receipts.jwks_path` as the base ref holds it. A run with no `--base`, or a base policy with no `jwks_path`, accepts no waiver.
+- A `MandateStamp` also needs `receipts.expected_org_id` in the base policy, because one issuer key set can sign for many organisations.
+- An offline `mandate-proof@1` counts only when its root public key is listed in that key set.
+- The Mandate must be held directly from the person who signed it. A delegated one is refused, including any that a `role:tpm` holder narrows to the exact scope.
 
 ### Policy changes are monotone
 
