@@ -1,0 +1,196 @@
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { base64UrlEncode, canonicalJson, sha256, sha256Base64Url, utf8Encode } from "../../src/core/canonical";
+import { evaluateGates, type EvaluateGatesOptions } from "../../src/runner/evaluate";
+
+setDefaultTimeout(30_000);
+
+const POLICY = `schema: gates-policy@2
+receipts:
+  path: .gates/receipts
+  jwks_path: .gates/jwks.json
+  expected_org_id: org_acme
+surfaces:
+  auth: { class_taxonomy: docs/auth.md }
+rules:
+  - id: auth
+    when: { paths: [src/auth.ts] }
+    require: [{ receipt: adversarial-review, allow_skipped: false }]
+`;
+const WIDER = POLICY.replace("src/auth.ts", "src/other.ts");
+const PULL = 7;
+const PR_KEY = `PR-${PULL}`;
+const PR_SCOPE = "mandate:surface:widen?surface=gates-policy&work_ref=github:acme/repo/pull/7";
+const PR_ENV = { PATH: process.env.PATH, GITHUB_REPOSITORY: "acme/repo", GITHUB_REF: "refs/pull/7/merge" };
+
+let root: string;
+let signer: CryptoKeyPair;
+let stranger: CryptoKeyPair;
+
+const newPair = async (): Promise<CryptoKeyPair> =>
+  (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+const publicJwk = async (pair: CryptoKeyPair): Promise<Record<string, string>> => {
+  const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as Record<string, string>;
+  return { kty: "EC", crv: "P-256", x: jwk.x!, y: jwk.y! };
+};
+const es256 = async (pair: CryptoKeyPair, bytes: Uint8Array<ArrayBuffer>): Promise<string> =>
+  base64UrlEncode(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, bytes)));
+
+async function stamp(pair: CryptoKeyPair, scope: string, org = "org_acme"): Promise<Record<string, string>> {
+  const ids = { use_id: "use_1", root_id: "root_1", scope, chain_digest: "digest" };
+  const claims = { ...ids, mandate_id: "mnd_1", org_id: org };
+  const signed = `${base64UrlEncode(utf8Encode(JSON.stringify({ alg: "ES256", kid: "v1" })))}.${base64UrlEncode(utf8Encode(JSON.stringify(claims)))}`;
+  return { id: "mnd_1", ...ids, attestation: `${signed}.${await es256(pair, utf8Encode(signed))}` };
+}
+
+async function offlineProof(pair: CryptoKeyPair, scope: string): Promise<unknown> {
+  const request = { request_id: "req_1", iat: 1760000000, exp: 1999999999, max_depth: 0, max_uses: 1, scopes: [scope] };
+  const authData = new Uint8Array(37);
+  authData.set(await sha256("gates.example"), 0);
+  authData[32] = 0x05;
+  const clientData = utf8Encode(
+    JSON.stringify({ type: "webauthn.get", challenge: await sha256Base64Url(canonicalJson(request)), origin: "https://gates.example" }),
+  );
+  const signed = new Uint8Array([...authData, ...(await sha256(clientData))]);
+  return {
+    version: "mandate-proof@1",
+    root: {
+      request,
+      public_key_jwk: await publicJwk(pair),
+      webauthn: { rpId: "gates.example", authenticatorData: base64UrlEncode(authData), clientDataJSON: base64UrlEncode(clientData), signature: await es256(pair, signed) },
+    },
+    links: [],
+  };
+}
+
+function git(cwd: string, ...args: ReadonlyArray<string>): void {
+  const res = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8" });
+  if (res.status !== 0) throw new Error(res.stderr);
+}
+function put(dir: string, files: Readonly<Record<string, unknown>>): void {
+  for (const [path, value] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), typeof value === "string" ? value : JSON.stringify(value));
+  }
+}
+
+/** A repo whose `main` carries POLICY, checked out on a branch with `edit` committed. */
+async function pullRequest(edit: Readonly<Record<string, unknown>>, basePolicy: string | null = POLICY): Promise<string> {
+  const dir = mkdtempSync(join(root, "repo-"));
+  git(dir, "init", "-q", "-b", "main");
+  put(dir, {
+    ...(basePolicy !== null ? { "gates.yaml": basePolicy } : {}),
+    ".gates/jwks.json": { keys: [{ ...(await publicJwk(signer)), kid: "v1" }] },
+    "docs/auth.md": "## AU1: One\n\nBody.\n",
+    "src/auth.ts": "export const auth = 1;\n".repeat(20),
+    ".gates/receipts/empty.json": [],
+    "README.md": "readme\n",
+  });
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "base");
+  git(dir, "checkout", "-qb", "change");
+  put(dir, edit);
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "change", "--allow-empty");
+  return dir;
+}
+
+const evaluate = (cwd: string, extra: Partial<EvaluateGatesOptions> = {}) =>
+  evaluateGates({ cwd, policyPath: "gates.yaml", baseRef: "main", issue: PR_KEY, actor: "ci", env: PR_ENV, ...extra });
+const summary = async (cwd: string, extra: Partial<EvaluateGatesOptions> = {}) =>
+  (await evaluate(cwd, extra)).attestations.map((a) => `${a.check_id}:${a.verdict}:${a.evidence.diagnostics?.[0]?.code ?? "-"}`);
+
+beforeAll(async () => {
+  mkdirSync(join(process.cwd(), ".scratch"), { recursive: true });
+  root = mkdtempSync(join(process.cwd(), ".scratch", "policy-base-"));
+  signer = await newPair();
+  stranger = await newPair();
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe("integration/policy-base", () => {
+  // admits: integration: the rules must be read from the base commit through real git; reading the working tree lets a PR drop the rule that covers its own diff.
+  test("judges a PR by the base policy and fails a widening closed", async () => {
+    const dir = await pullRequest({ "gates.yaml": WIDER, "src/auth.ts": "changed\n" });
+    expect(await summary(dir)).toEqual(["policy/monotone:fail:policy_widened", "receipt/adversarial-review:fail:receipt_missing"]);
+    expect((await evaluate(dir)).verdict).toBe("fail");
+  });
+
+  // admits: integration: tightening and unrelated diffs must stay free, and a repo adopting its first policy has no base to compare; a false positive here blocks every consumer.
+  test("passes tightening, unrelated and first-adoption PRs without a waiver", async () => {
+    const tighter = await pullRequest({
+      "gates.yaml": POLICY.replace("[src/auth.ts]", "[src/auth.ts, gates.yaml]"),
+      "docs/auth.md": "## AU1: One\n\nBody.\n\n## AU2: Two\n\nBody.\n",
+    });
+    expect(await summary(tighter)).toEqual(["policy/monotone:pass:-"]);
+    expect(await summary(await pullRequest({ "README.md": "edited\n" }))).toEqual([]);
+    expect(await summary(await pullRequest({ "gates.yaml": POLICY }, null))).toEqual([]);
+  });
+
+  // admits: boundary-io: git reports a rename as its new path only, quotes non-ASCII paths, and answers nothing for an unknown ref; each one used to empty the match set and pass.
+  test("a rename, a non-ASCII path and an unreadable base cannot empty the match set", async () => {
+    const renamed = await pullRequest({});
+    renameSync(join(renamed, "src/auth.ts"), join(renamed, "src/moved.ts"));
+    git(renamed, "add", ".");
+    git(renamed, "commit", "-qm", "rename");
+    expect(await summary(renamed)).toEqual(["receipt/adversarial-review:fail:receipt_missing"]);
+
+    const accented = await pullRequest({ "src/clé.ts": "x\n" }, POLICY.replace("src/auth.ts", "src/clé.ts"));
+    expect(await summary(accented)).toEqual(["receipt/adversarial-review:fail:receipt_missing"]);
+
+    await expect(evaluate(renamed, { baseRef: "no-such-ref" })).rejects.toMatchObject({ code: "policy_base_unresolved" });
+  });
+
+  // admits: integration: a policy that becomes a symlink keeps its path while its later edits land elsewhere, out of the comparison's sight.
+  test("a policy replaced by a symlink fails closed", async () => {
+    const dir = await pullRequest({ "elsewhere.yaml": POLICY });
+    rmSync(join(dir, "gates.yaml"));
+    symlinkSync("elsewhere.yaml", join(dir, "gates.yaml"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "link");
+    expect(await summary(dir)).toContain("policy/monotone:fail:policy_widened");
+  });
+
+  // admits: integration: a waiver is only as good as its trust anchor and scope; each refused row is a proof an agent could produce or replay without a human approving this PR's widening.
+  test("accepts only a waiver signed under the base trust anchors for this pull request", async () => {
+    const dir = await pullRequest({ "gates.yaml": WIDER });
+    const verdictFor = async (proof: unknown, cwd = dir): Promise<string> => {
+      put(cwd, { "waiver.json": proof });
+      return (await evaluate(cwd, { waiverProofPath: "waiver.json" })).attestations.find((a) => a.check_id === "policy/monotone")!.verdict;
+    };
+    expect(await verdictFor(await stamp(signer, PR_SCOPE))).toBe("waived");
+    expect(await verdictFor(await offlineProof(signer, PR_SCOPE))).toBe("waived");
+    expect(await verdictFor(await stamp(signer, PR_SCOPE, "org_other"))).toBe("fail");
+    expect(await verdictFor(await stamp(signer, PR_SCOPE.replace("pull/7", "pull/6")))).toBe("fail");
+    expect(await verdictFor(await stamp(signer, PR_SCOPE.replace("github:acme/repo/pull/7", `linear:${PR_KEY}`)))).toBe("fail");
+    expect(await verdictFor(await stamp(signer, "mandate:surface:widen?surface=gates-policy"))).toBe("fail");
+    expect(await verdictFor(await stamp(signer, "mandate:gate:skip?gate=policy/monotone"))).toBe("fail");
+    expect(await verdictFor(await stamp(signer, "mandate:role:tpm@3?work_ref=github:acme/repo/pull/7"))).toBe("fail");
+
+    put(dir, { ".gates/jwks.json": { keys: [{ ...(await publicJwk(stranger)), kid: "v1" }] } });
+    expect(await verdictFor(await stamp(stranger, PR_SCOPE))).toBe("fail");
+    expect(await verdictFor(await offlineProof(stranger, PR_SCOPE))).toBe("fail");
+
+    const anyOrg = (policy: string) => policy.replace("  expected_org_id: org_acme\n", "");
+    const unpinned = await pullRequest({ "gates.yaml": anyOrg(WIDER) }, anyOrg(POLICY));
+    expect(await verdictFor(await stamp(signer, PR_SCOPE), unpinned)).toBe("fail");
+  });
+
+  // admits: integration: a local receipt file is written by the PR itself, so its plain-text grant proves nothing; only the stamp inside it is signed.
+  test("a surface-widen receipt approves a widening through its verified stamp, never its text grant", async () => {
+    const receipt = {
+      gate: "surface-widen", issue: PR_KEY, verdict: "PASS", actor: "someone", recorded_at: "2026-01-01T00:00:00.000Z",
+      artifact: { sha256: "a".repeat(64) }, evidence: [], authorized: "A Human asked: widen it",
+    };
+    const dir = await pullRequest({ "gates.yaml": WIDER });
+    const withReceipt = async (doc: unknown) => {
+      put(dir, { [`.gates/receipts/${PR_KEY}.json`]: doc });
+      return (await evaluate(dir)).attestations.find((a) => a.check_id === "policy/monotone")!.verdict;
+    };
+    expect(await withReceipt({ ...receipt, schema: "gate-receipt@v2" })).toBe("fail");
+    expect(await withReceipt({ ...receipt, schema: "gate-receipt@v3", mandate: await stamp(stranger, PR_SCOPE) })).toBe("fail");
+    expect(await withReceipt({ ...receipt, schema: "gate-receipt@v3", mandate: await stamp(signer, PR_SCOPE) })).toBe("waived");
+  });
+});

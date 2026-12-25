@@ -31,6 +31,9 @@ gates-action/
 │   │   ├── mandate-scope.ts            # Mandate Spec v1 scope parser & narrowing lattice
 │   │   ├── mandate-verify.ts           # Tier 1 offline & Tier 2 MandateStamp verifier
 │   │   ├── policy.ts                   # gates-policy@2 parser & deterministic rule evaluator
+│   │   ├── policy-monotone.ts          # Tighter/wider comparison of two policy sides
+│   │   ├── policy-surfaces.ts          # Optional surfaces map (tag -> class vocabulary)
+│   │   ├── vocabulary.ts               # Append-only class vocabulary comparison
 │   │   └── redact.ts                   # Linear-time idempotent multi-class secret redactor
 │   ├── packs/                          # Plane 2: built-in packs & pack loader
 │   │   ├── index.ts                    # Built-in pack registry & YAML/JSON file loader
@@ -49,6 +52,9 @@ gates-action/
 │   │   ├── exec.ts                     # Bounded argv-only spawnSync, ANSI strip & git context
 │   │   ├── http-probe-check.ts         # HTTPS-by-default HTTP probe with cross-origin header strip
 │   │   ├── mandate-check.ts            # mandate-verify file/env loader & verifier bridge
+│   │   ├── monotone-check.ts           # policy/monotone check & Mandate widening waiver
+│   │   ├── policy-base.ts              # Base-ref policy, pack & signing-key reader
+│   │   ├── trust-file.ts               # JWKS reader that prefers the base ref's copy
 │   │   ├── shell-check.ts              # shell check executor
 │   │   └── types.ts                    # Shared check execution types
 │   └── cli/                            # Plane 4: thin CLI router & formatters

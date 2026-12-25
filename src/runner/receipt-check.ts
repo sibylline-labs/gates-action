@@ -6,13 +6,13 @@
  * optional Tier-2 `MandateStamp` JWKS verification.
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ReceiptVerifyCheckDefinition } from "../core/check-pack";
 import type { GatesErrorCode } from "../core/errors";
 import { verifyMandateStamp } from "../core/mandate-verify";
 import { ISSUE_KEY_RE, evaluateStoredReceipt, extractIssueKeyFromText } from "../core/receipt";
 import { extractIssueFromGithubEvent, loadLocalReceipts, loadRemoteReceipts, verifyArtifactCopy } from "./receipt-io";
+import { readTrustFile } from "./trust-file";
 import type { CheckExecutionResult, CheckRunContext, ReceiptCacheEntry } from "./types";
 
 function fail(
@@ -108,25 +108,11 @@ export async function runReceiptVerifyCheck(
   let mandateProof = outcome.mandateProof;
   const jwksPath = check.jwks_path ?? ctx.receiptDefaults?.jwks_path;
   if (jwksPath !== undefined && outcome.receipt.mandate !== undefined) {
-    const absJwks = resolve(ctx.cwd, jwksPath);
-    if (!existsSync(absJwks)) {
-      return fail("mandate_verification_failed", `JWKS file not found: ${absJwks}`, `JWKS file not found: ${absJwks}`, {
-        gate: check.gate,
-        issue,
-      });
-    }
-    let jwks: unknown;
-    try {
-      jwks = JSON.parse(readFileSync(absJwks, "utf8")) as unknown;
-    } catch {
-      return fail("mandate_verification_failed", `Invalid JWKS JSON: ${absJwks}`, "Invalid JWKS JSON", {
-        gate: check.gate,
-        issue,
-      });
-    }
+    const jwks = readTrustFile(jwksPath, ctx);
+    if (!jwks.ok) return fail("mandate_verification_failed", jwks.error, jwks.error, { gate: check.gate, issue });
     const expectedOrgId = check.expected_org_id ?? ctx.receiptDefaults?.expected_org_id;
     const expectedIssuer = check.expected_issuer ?? ctx.receiptDefaults?.expected_issuer;
-    const stampCheck = await verifyMandateStamp(outcome.receipt.mandate, jwks, {
+    const stampCheck = await verifyMandateStamp(outcome.receipt.mandate, jwks.data, {
       ...(expectedOrgId !== undefined ? { expectedOrgId } : {}),
       ...(expectedIssuer !== undefined ? { expectedIssuer } : {}),
     });
@@ -166,6 +152,7 @@ export async function runReceiptVerifyCheck(
     },
     legacyReceipt: outcome.receipt.legacy_receipt,
     ...(mandateProof !== undefined ? { mandateProof } : {}),
+    ...(outcome.receipt.mandate !== undefined ? { mandateStamp: outcome.receipt.mandate } : {}),
     ...(outcome.waiverReason !== undefined ? { waiverReason: outcome.waiverReason } : {}),
   };
 }
