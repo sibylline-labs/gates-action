@@ -47,7 +47,7 @@ Options:
   --actor <name>               Actor identity recorded in attestations
   --onboarding-url <url>       URL for launch-readiness/zero-flag-onboarding HTTP smoke probe
   --mandate-proof <file>       Path to mandate-proof@1 or MandateStamp JSON file
-  --waiver-proof <file>        Path to Mandate proof waiving a failed check
+  --waiver-proof <file>        Path to a Mandate waiving one failed check (needs --base)
   --issue <key>                Issue key for stored gate-receipt checks (defaults to PR/branch key)
   --receipts <path>            Local JSON file or directory of stored gate receipts
   --receipt-store <url>        Base URL of a gates-contract/v1 receipt store (reads bearer from env)

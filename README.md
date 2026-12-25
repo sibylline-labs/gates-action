@@ -137,7 +137,7 @@ jobs:
 | `model` | no | `""` | Optional model identifier (`<= 200` chars) for `linear:extension` `onBehalfOf` attribution (requires `agent`). |
 | `onboarding-url` | no | `""` | Optional URL for `launch-readiness/zero-flag-onboarding`. |
 | `mandate-proof` | no | `""` | Optional path to a `mandate-proof@1` or `MandateStamp` JSON file. |
-| `waiver-proof` | no | `""` | Optional path to a verified Mandate proof waiving a failed check. |
+| `waiver-proof` | no | `""` | Optional path to a Mandate that waives one failed check on this pull request. Needs `base-ref` and a base policy with `receipts.jwks_path`. |
 | `receipts` | no | `""` | Optional path to a local JSON file or directory of stored gate receipts. |
 | `issue` | no | `""` | Optional issue key for receipt checks (defaults to PR branch/title or git branch). |
 | `base-ref` | no | `""` | Optional git base ref. Its policy judges the change, [widening that policy fails](docs/ARCHITECTURE.md#policy-changes-are-monotone), and path rules match the diff from it. Needs `fetch-depth: 0`. |

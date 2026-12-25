@@ -52,10 +52,11 @@ gates-action/
 │   │   ├── exec.ts                     # Bounded argv-only spawnSync, ANSI strip & git context
 │   │   ├── http-probe-check.ts         # HTTPS-by-default HTTP probe with cross-origin header strip
 │   │   ├── mandate-check.ts            # mandate-verify file/env loader & verifier bridge
-│   │   ├── monotone-check.ts           # policy/monotone check & Mandate widening waiver
+│   │   ├── monotone-check.ts           # policy/monotone check
 │   │   ├── policy-base.ts              # Base-ref policy, pack & signing-key reader
 │   │   ├── trust-file.ts               # JWKS reader that prefers the base ref's copy
 │   │   ├── shell-check.ts              # shell check executor
+│   │   ├── waiver-proof.ts             # Mandate waiver verifier pinned to the base ref's keys
 │   │   └── types.ts                    # Shared check execution types
 │   └── cli/                            # Plane 4: thin CLI router & formatters
 │       ├── args.ts                     # Strict CLI argument parser
