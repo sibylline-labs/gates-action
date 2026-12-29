@@ -108,7 +108,7 @@ describe("packs/dst-coverage obligations-covered", () => {
     expect(codes(await run(escape, { attestation: "../outside.json" }))).toEqual(["dst-input-unreadable"]);
   });
 
-  // admits: registry-wiring: pack must resolve by id or `gates eval --pack dst-coverage@1` fails with unknown_pack.
+  // admits: integration: pack must resolve by id or `gates eval --pack dst-coverage@1` fails with unknown_pack.
   test("registers dst-coverage@1", () => {
     expect(getBuiltinPack("dst-coverage@1")?.checks.map((c) => c.id)).toEqual([HANDLER]);
   });
