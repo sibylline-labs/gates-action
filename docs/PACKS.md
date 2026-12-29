@@ -46,6 +46,21 @@ config:
     forbid_body_contains: ["feature flag required", "waitlist only"]
 ```
 
+## Built-in Pack: `security-surface@1`
+
+Static checks over `.github/workflows/*.{yml,yaml}` (no network, no execution):
+
+```bash
+gates eval --pack security-surface@1
+```
+
+| Check | Fails when |
+|---|---|
+| `security-surface/ci-unreviewed-tag-deploy` | a workflow deploys on `push: tags` without a protected job-level `environment:` and a `git merge-base --is-ancestor` main-ancestry step |
+| `security-surface/ci-unprotected-secret-workflow` | a job triggered by arbitrary branch `push` or `pull_request` reads `secrets.*` (not `GITHUB_TOKEN`) without a protected `environment:` |
+
+The checks see that an `environment:` is declared, not whether the environment has required reviewers; configure protection in repository settings. A workflow that cannot be parsed fails closed. Diagnostic slugs are documented in [ERRORS.md](./ERRORS.md).
+
 ## Authoring a Custom `check-pack@1`
 
 Create a local YAML file (e.g. `checks/security.yaml`) and load it via `--pack ./checks/security.yaml` or `gates.yaml` `packs:`:

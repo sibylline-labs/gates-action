@@ -12,9 +12,15 @@ import {
   LAUNCH_READINESS_PACK_ID,
   runLaunchReadinessHandler,
 } from "./launch-readiness/index";
+import {
+  SECURITY_SURFACE_PACK,
+  SECURITY_SURFACE_PACK_ID,
+  runSecuritySurfaceHandler,
+} from "./security-surface/index";
 
 const BUILTIN_PACKS: ReadonlyMap<string, CheckPackV1> = new Map([
   [LAUNCH_READINESS_PACK_ID, LAUNCH_READINESS_PACK],
+  [SECURITY_SURFACE_PACK_ID, SECURITY_SURFACE_PACK],
 ]);
 
 export function listBuiltinPacks(): ReadonlyArray<CheckPackV1> {
@@ -48,6 +54,9 @@ export async function runBuiltinCheck(
 ): Promise<CheckExecutionResult> {
   if (handler.startsWith("launch-readiness/")) {
     return runLaunchReadinessHandler(handler, config, ctx);
+  }
+  if (handler.startsWith("security-surface/")) {
+    return runSecuritySurfaceHandler(handler, config, ctx);
   }
   throw new GatesError("unknown_check", `Unknown built-in check handler "${handler}"`);
 }
