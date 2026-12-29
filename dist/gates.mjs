@@ -6946,8 +6946,8 @@ var require_public_api = __commonJS(function(exports) {
 });
 
 // src/cli/main.ts
-import { appendFileSync, existsSync as existsSync12, mkdirSync as mkdirSync2, readFileSync as readFileSync10, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname, resolve as resolve9 } from "node:path";
+import { appendFileSync, existsSync as existsSync13, mkdirSync as mkdirSync2, readFileSync as readFileSync11, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname, resolve as resolve10 } from "node:path";
 
 // src/core/canonical.ts
 var textEncoder = new TextEncoder;
@@ -7540,8 +7540,8 @@ function attestationsToRiskScore(input, options) {
 }
 
 // src/packs/index.ts
-import { existsSync as existsSync7, readFileSync as readFileSync5 } from "node:fs";
-import { resolve as resolve4 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync6 } from "node:fs";
+import { resolve as resolve5 } from "node:path";
 
 // node_modules/yaml/dist/index.js
 var composer = require_composer();
@@ -7956,15 +7956,169 @@ function parseCheckPackYaml(source) {
   return validateCheckPack(doc.toJS({ maxAliasCount: 25 }));
 }
 
+// src/packs/dst-coverage/input.ts
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
+var OBLIGATION_SCHEMA = "pragma-dst-obligation@1";
+var ATTESTATION_SCHEMA = "dst-attestation@1";
+var MAX_INPUT_BYTES = 1024 * 1024;
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function readJson(cwd, path) {
+  const abs = resolve(cwd, path);
+  const rel = relative(cwd, abs);
+  if (rel.startsWith("..") || isAbsolute(rel))
+    return { ok: false, reason: `${path} is outside the repository` };
+  if (!existsSync(abs) || !statSync(abs).isFile())
+    return { ok: false, reason: `${path} does not exist` };
+  if (statSync(abs).size > MAX_INPUT_BYTES)
+    return { ok: false, reason: `${path} exceeds the 1 MiB input bound` };
+  try {
+    return { ok: true, value: JSON.parse(readFileSync(abs, "utf8")) };
+  } catch {
+    return { ok: false, reason: `${path} is not valid JSON` };
+  }
+}
+function loadObligations(cwd, path) {
+  const json = readJson(cwd, path);
+  if (!json.ok)
+    return json;
+  const list = Array.isArray(json.value) ? json.value : isObj(json.value) ? json.value.obligations : undefined;
+  if (!Array.isArray(list))
+    return { ok: false, reason: `${path} has no obligations[] array` };
+  const out = [];
+  for (const [i, raw] of list.entries()) {
+    if (!isObj(raw) || raw.schema !== OBLIGATION_SCHEMA || typeof raw.obligationId !== "string" || !/^[0-9a-f]{64}$/.test(raw.obligationId) || typeof raw.minSeedsCi !== "number" || !Number.isInteger(raw.minSeedsCi) || raw.minSeedsCi < 1) {
+      return { ok: false, reason: `${path} obligations[${i}] is not a valid ${OBLIGATION_SCHEMA} record` };
+    }
+    out.push({ obligationId: raw.obligationId, minSeedsCi: raw.minSeedsCi });
+  }
+  return { ok: true, value: out };
+}
+function loadAttestation(cwd, path) {
+  const json = readJson(cwd, path);
+  if (!json.ok)
+    return json;
+  const doc = isObj(json.value) && isObj(json.value.attestation) ? json.value.attestation : json.value;
+  if (!isObj(doc) || doc.schema !== ATTESTATION_SCHEMA) {
+    return { ok: false, reason: `${path} is not a ${ATTESTATION_SCHEMA} document` };
+  }
+  if (typeof doc.commitSha !== "string" || !Array.isArray(doc.results)) {
+    return { ok: false, reason: `${path} lacks commitSha or results[]` };
+  }
+  const results = [];
+  for (const [i, r] of doc.results.entries()) {
+    if (!isObj(r) || typeof r.obligationId !== "string") {
+      return { ok: false, reason: `${path} results[${i}] has no obligationId` };
+    }
+    results.push({ obligationId: r.obligationId, status: r.status, seedsRun: r.seedsRun });
+  }
+  return { ok: true, value: { commitSha: doc.commitSha, results } };
+}
+
+// src/packs/dst-coverage/coverage.ts
+var DEFAULT_OBLIGATIONS_PATH = "dst/obligations.json";
+var DEFAULT_ATTESTATION_PATH = "dst/attestation.json";
+var str = (v, fallback) => typeof v === "string" && v.length > 0 ? v : fallback;
+function fail(summary, diagnostics) {
+  return { verdict: "fail", evidence: { kind: "check-output", summary, diagnostics: [...diagnostics] } };
+}
+function runObligationsCoveredCheck(config, ctx) {
+  const obligationsPath = str(config.obligations, DEFAULT_OBLIGATIONS_PATH);
+  const attestationPath = str(config.attestation, DEFAULT_ATTESTATION_PATH);
+  const expectedSha = str(config.expected_sha, ctx.subjectSha).toLowerCase();
+  const obligations = loadObligations(ctx.cwd, obligationsPath);
+  if (!obligations.ok) {
+    return fail("obligations-covered: cannot verify (fail closed)", [
+      { code: "dst-input-unreadable", severity: "error", path: obligationsPath, message: obligations.reason }
+    ]);
+  }
+  const attestation = loadAttestation(ctx.cwd, attestationPath);
+  if (!attestation.ok) {
+    return fail("obligations-covered: cannot verify (fail closed)", [
+      { code: "dst-input-unreadable", severity: "error", path: attestationPath, message: attestation.reason }
+    ]);
+  }
+  const diagnostics = [];
+  if (obligations.value.length > 0 && attestation.value.commitSha.toLowerCase() !== expectedSha) {
+    diagnostics.push({
+      code: "dst-commit-mismatch",
+      severity: "error",
+      path: attestationPath,
+      message: `Attestation is bound to commit ${attestation.value.commitSha}, expected ${expectedSha}: the run is stale`
+    });
+  }
+  for (const o of obligations.value) {
+    const results = attestation.value.results.filter((r) => r.obligationId === o.obligationId);
+    if (results.length === 0) {
+      diagnostics.push({
+        code: "dst-obligation-missing",
+        severity: "error",
+        path: attestationPath,
+        message: `No attestation result for obligation ${o.obligationId}`
+      });
+      continue;
+    }
+    for (const r of results) {
+      if (typeof r.seedsRun !== "number" || !Number.isInteger(r.seedsRun) || r.seedsRun < o.minSeedsCi) {
+        diagnostics.push({
+          code: "dst-seeds-insufficient",
+          severity: "error",
+          path: attestationPath,
+          message: `Obligation ${o.obligationId} ran ${String(r.seedsRun)} seed(s), minimum ${o.minSeedsCi}`
+        });
+      }
+      if (r.status !== "pass") {
+        diagnostics.push({
+          code: "dst-status-not-pass",
+          severity: "error",
+          path: attestationPath,
+          message: `Obligation ${o.obligationId} reported status ${JSON.stringify(r.status)}, expected "pass"`
+        });
+      }
+    }
+  }
+  const passed = diagnostics.length === 0;
+  return {
+    verdict: passed ? "pass" : "fail",
+    evidence: {
+      kind: "check-output",
+      summary: passed ? `obligations-covered: ${obligations.value.length} obligation(s) covered` : `obligations-covered: ${diagnostics.length} finding(s) across ${obligations.value.length} obligation(s)`,
+      details: { obligations: obligations.value.length, findings: diagnostics.length },
+      ...passed ? {} : { diagnostics }
+    }
+  };
+}
+
+// src/packs/dst-coverage/index.ts
+var DST_COVERAGE_PACK_ID = "dst-coverage@1";
+var DST_COVERAGE_PACK = {
+  schema: CHECK_PACK_SCHEMA,
+  pack: DST_COVERAGE_PACK_ID,
+  description: "Fail-closed cross-check of pragma-dst-obligation@1 obligations against a dst-attestation@1 run.",
+  checks: [
+    {
+      id: "dst-coverage/obligations-covered",
+      kind: "builtin",
+      handler: "dst-coverage/obligations-covered",
+      description: "Fail when an obligation has no attestation result, ran fewer than minSeedsCi seeds, is bound to a different commit, or did not pass."
+    }
+  ]
+};
+async function runDstCoverageHandler(handler, config, ctx) {
+  if (handler === "dst-coverage/obligations-covered")
+    return runObligationsCoveredCheck(config, ctx);
+  throw new GatesError("unknown_check", `Unknown built-in handler "${handler}"`);
+}
+
 // src/packs/launch-readiness/clean-room.ts
-import { existsSync as existsSync3, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync as existsSync4, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join3 } from "node:path";
 
 // src/runner/exec.ts
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync as existsSync2, readdirSync, statSync as statSync2 } from "node:fs";
+import { join, relative as relative2 } from "node:path";
 var MAX_OUTPUT_BYTES = 256 * 1024;
 var DEFAULT_TIMEOUT_MS = 120000;
 var ANSI_RE = /[\x1b\x9b][[\]()#;?]*[0-9;]*[A-Za-z@-~]|\x1b\].*?\x07|\x1b[()][A-Za-z0-9]/g;
@@ -8035,19 +8189,19 @@ function buildCleanEnv(sourceEnv, homeDir, extra) {
   return out;
 }
 function walkWorkspaceFiles(root, dir = root, acc = []) {
-  if (!existsSync(dir))
+  if (!existsSync2(dir))
     return acc;
   for (const entry of readdirSync(dir)) {
     if (entry === ".git" || entry === "node_modules" || entry === ".scratch" || entry === ".gates-tmp")
       continue;
     const full = join(dir, entry);
-    const st = statSync(full, { throwIfNoEntry: false });
+    const st = statSync2(full, { throwIfNoEntry: false });
     if (st === undefined)
       continue;
     if (st.isDirectory())
       walkWorkspaceFiles(root, full, acc);
     else if (st.isFile())
-      acc.push(relative(root, full).replaceAll("\\", "/"));
+      acc.push(relative2(root, full).replaceAll("\\", "/"));
   }
   return acc;
 }
@@ -8103,8 +8257,8 @@ async function resolveGitContext(options) {
 }
 
 // src/packs/launch-readiness/package-discovery.ts
-import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync, statSync as statSync2 } from "node:fs";
-import { basename, join as join2, resolve } from "node:path";
+import { existsSync as existsSync3, readdirSync as readdirSync2, readFileSync as readFileSync2, statSync as statSync3 } from "node:fs";
+import { basename, join as join2, resolve as resolve2 } from "node:path";
 var isRecord5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseBins(raw) {
   const bins = {};
@@ -8121,11 +8275,11 @@ function parseBins(raw) {
 }
 function readPackageAt(dir) {
   const pkgPath = join2(dir, "package.json");
-  if (!existsSync2(pkgPath))
+  if (!existsSync3(pkgPath))
     return null;
   let raw;
   try {
-    raw = JSON.parse(readFileSync(pkgPath, "utf8"));
+    raw = JSON.parse(readFileSync2(pkgPath, "utf8"));
   } catch {
     return null;
   }
@@ -8158,17 +8312,17 @@ function workspaceCandidateDirs(rootDir, workspaces) {
   const dirs = [];
   for (const pat of patterns) {
     if (pat.endsWith("/*")) {
-      const parent = resolve(rootDir, pat.slice(0, -2));
-      if (!existsSync2(parent))
+      const parent = resolve2(rootDir, pat.slice(0, -2));
+      if (!existsSync3(parent))
         continue;
       for (const entry of readdirSync2(parent).sort()) {
         const child = join2(parent, entry);
-        if (statSync2(child, { throwIfNoEntry: false })?.isDirectory())
+        if (statSync3(child, { throwIfNoEntry: false })?.isDirectory())
           dirs.push(child);
       }
     } else {
-      const target = resolve(rootDir, pat);
-      if (statSync2(target, { throwIfNoEntry: false })?.isDirectory())
+      const target = resolve2(rootDir, pat);
+      if (statSync3(target, { throwIfNoEntry: false })?.isDirectory())
         dirs.push(target);
     }
   }
@@ -8176,14 +8330,14 @@ function workspaceCandidateDirs(rootDir, workspaces) {
 }
 function discoverPackage(cwd, packageDirOverride) {
   if (packageDirOverride !== undefined && packageDirOverride.length > 0) {
-    return readPackageAt(resolve(cwd, packageDirOverride));
+    return readPackageAt(resolve2(cwd, packageDirOverride));
   }
   const rootPkgPath = join2(cwd, "package.json");
-  if (!existsSync2(rootPkgPath))
+  if (!existsSync3(rootPkgPath))
     return null;
   let rootRaw;
   try {
-    rootRaw = JSON.parse(readFileSync(rootPkgPath, "utf8"));
+    rootRaw = JSON.parse(readFileSync2(rootPkgPath, "utf8"));
   } catch {
     return null;
   }
@@ -8192,16 +8346,16 @@ function discoverPackage(cwd, packageDirOverride) {
     return rootPkg;
   if (rootPkg !== null && Object.keys(rootPkg.bins).length > 0)
     return rootPkg;
-  const candidates = workspaceCandidateDirs(cwd, rootRaw.workspaces).map((d) => ({ dir: d, pkg: readPackageAt(d), raw: existsSync2(join2(d, "package.json")) ? JSON.parse(readFileSync(join2(d, "package.json"), "utf8")) : null })).filter((c) => c.pkg !== null && c.raw?.private !== true);
+  const candidates = workspaceCandidateDirs(cwd, rootRaw.workspaces).map((d) => ({ dir: d, pkg: readPackageAt(d), raw: existsSync3(join2(d, "package.json")) ? JSON.parse(readFileSync2(join2(d, "package.json"), "utf8")) : null })).filter((c) => c.pkg !== null && c.raw?.private !== true);
   const withBin = candidates.find((c) => Object.keys(c.pkg.bins).length > 0);
   if (withBin !== undefined)
     return withBin.pkg;
   return candidates[0]?.pkg ?? rootPkg;
 }
 function resolveBinArgv(binAbsPath) {
-  if (!existsSync2(binAbsPath))
+  if (!existsSync3(binAbsPath))
     return [binAbsPath];
-  const firstLine = readFileSync(binAbsPath, "utf8").split(`
+  const firstLine = readFileSync2(binAbsPath, "utf8").split(`
 `, 1)[0] ?? "";
   if (firstLine.startsWith("#!") && firstLine.includes("bun"))
     return ["bun", binAbsPath];
@@ -8265,7 +8419,7 @@ function runCleanRoomInstallCheck(config, ctx) {
       };
     }
     const tarballPath = join3(packDir, tgzName);
-    if (!existsSync3(tarballPath)) {
+    if (!existsSync4(tarballPath)) {
       return {
         verdict: "fail",
         evidence: {
@@ -8376,8 +8530,8 @@ function runCleanRoomInstallCheck(config, ctx) {
 }
 
 // src/packs/launch-readiness/cli-parity.ts
-import { existsSync as existsSync4, readdirSync as readdirSync3, readFileSync as readFileSync2, statSync as statSync3 } from "node:fs";
-import { join as join4, relative as relative2, resolve as resolve2 } from "node:path";
+import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync3, statSync as statSync4 } from "node:fs";
+import { join as join4, relative as relative3, resolve as resolve3 } from "node:path";
 
 // src/packs/launch-readiness/cli-doc-parser.ts
 var SHELL_FENCE_RE = /^```(?:bash|sh|shell|zsh|console)\s*$/i;
@@ -8627,21 +8781,21 @@ ${bare.stderr}`))
 }
 function collectMarkdownFiles(cwd, configured) {
   if (configured !== undefined)
-    return configured.filter((p) => existsSync4(resolve2(cwd, p)));
+    return configured.filter((p) => existsSync5(resolve3(cwd, p)));
   const out = [];
-  if (existsSync4(join4(cwd, "README.md")))
+  if (existsSync5(join4(cwd, "README.md")))
     out.push("README.md");
   const docsDir = join4(cwd, "docs");
   const walk = (dir) => {
-    if (!existsSync4(dir))
+    if (!existsSync5(dir))
       return;
     for (const entry of readdirSync3(dir).sort()) {
       const full = join4(dir, entry);
-      const st = statSync3(full, { throwIfNoEntry: false });
+      const st = statSync4(full, { throwIfNoEntry: false });
       if (st?.isDirectory())
         walk(full);
       else if (st?.isFile() && entry.endsWith(".md"))
-        out.push(relative2(cwd, full).replaceAll("\\", "/"));
+        out.push(relative3(cwd, full).replaceAll("\\", "/"));
     }
   };
   walk(docsDir);
@@ -8658,8 +8812,8 @@ function runPublicCliParityCheck(config, ctx) {
     binArgvs.set(config.bin_name, config.command);
   } else if (pkg !== null && Object.keys(pkg.bins).length > 0) {
     for (const [name, relBin] of Object.entries(pkg.bins)) {
-      const absBin = resolve2(pkg.packageDir, relBin);
-      if (!existsSync4(absBin)) {
+      const absBin = resolve3(pkg.packageDir, relBin);
+      if (!existsSync5(absBin)) {
         return {
           verdict: "fail",
           evidence: {
@@ -8702,7 +8856,7 @@ function runPublicCliParityCheck(config, ctx) {
   const diagnostics = [];
   let checkedInvocations = 0;
   for (const rel of docFiles) {
-    const content = readFileSync2(resolve2(ctx.cwd, rel), "utf8");
+    const content = readFileSync3(resolve3(ctx.cwd, rel), "utf8");
     const invocations = parseDocCliInvocations(rel, content, binNames, binPathBasenames);
     for (const inv of invocations) {
       checkedInvocations++;
@@ -8748,8 +8902,8 @@ function runPublicCliParityCheck(config, ctx) {
 }
 
 // src/packs/launch-readiness/internal-leak.ts
-import { existsSync as existsSync5, lstatSync, readdirSync as readdirSync4, readFileSync as readFileSync3, realpathSync } from "node:fs";
-import { join as join5, relative as relative3, resolve as resolve3 } from "node:path";
+import { existsSync as existsSync6, lstatSync, readdirSync as readdirSync4, readFileSync as readFileSync4, realpathSync } from "node:fs";
+import { join as join5, relative as relative4, resolve as resolve4 } from "node:path";
 
 // src/packs/launch-readiness/leak-rules.ts
 var STANDARD_PREFIXES = new Set([
@@ -8897,14 +9051,14 @@ function listFilesToScan(cwd, env) {
         if (st.isDirectory())
           walk(full);
         else if (st.isFile())
-          candidates.push(relative3(cwd, full).replaceAll("\\", "/"));
+          candidates.push(relative4(cwd, full).replaceAll("\\", "/"));
       }
     };
     walk(cwd);
   }
   const safe = [];
   for (const rel of candidates) {
-    const full = resolve3(cwd, rel);
+    const full = resolve4(cwd, rel);
     const lst = lstatSync(full, { throwIfNoEntry: false });
     if (lst === undefined || !lst.isFile() || lst.isSymbolicLink())
       continue;
@@ -9037,10 +9191,10 @@ function runZeroInternalLeakCheck(config, ctx) {
     if (skipPaths.has(rel))
       continue;
     scanText(rel, rel);
-    const full = resolve3(ctx.cwd, rel);
-    if (!existsSync5(full))
+    const full = resolve4(ctx.cwd, rel);
+    if (!existsSync6(full))
       continue;
-    const buf = readFileSync3(full);
+    const buf = readFileSync4(full);
     if (isBinaryBuffer(buf))
       continue;
     filesScanned++;
@@ -9389,7 +9543,7 @@ async function runLaunchReadinessHandler(handler, config, ctx) {
 }
 
 // src/packs/security-surface/workflows.ts
-import { existsSync as existsSync6, readdirSync as readdirSync5, readFileSync as readFileSync4, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync7, readdirSync as readdirSync5, readFileSync as readFileSync5, statSync as statSync5 } from "node:fs";
 import { join as join6 } from "node:path";
 var MAX_WORKFLOW_BYTES = 1048576;
 var WORKFLOW_FILE_RE = /\.ya?ml$/;
@@ -9484,7 +9638,7 @@ function scanWorkflowSource(file, source) {
 }
 function scanWorkflows(cwd) {
   const dir = join6(cwd, ".github", "workflows");
-  if (!existsSync6(dir))
+  if (!existsSync7(dir))
     return { dirExists: false, scans: [] };
   const scans = [];
   for (const name of readdirSync5(dir).sort()) {
@@ -9492,11 +9646,11 @@ function scanWorkflows(cwd) {
       continue;
     const rel = `.github/workflows/${name}`;
     const full = join6(dir, name);
-    if (statSync4(full).size > MAX_WORKFLOW_BYTES) {
+    if (statSync5(full).size > MAX_WORKFLOW_BYTES) {
       scans.push({ ok: false, file: rel, reason: `workflow exceeds ${MAX_WORKFLOW_BYTES} bytes` });
       continue;
     }
-    scans.push(scanWorkflowSource(rel, readFileSync4(full, "utf8")));
+    scans.push(scanWorkflowSource(rel, readFileSync5(full, "utf8")));
   }
   return { dirExists: true, scans };
 }
@@ -9611,7 +9765,8 @@ async function runSecuritySurfaceHandler(handler, config, ctx) {
 // src/packs/index.ts
 var BUILTIN_PACKS = new Map([
   [LAUNCH_READINESS_PACK_ID, LAUNCH_READINESS_PACK],
-  [SECURITY_SURFACE_PACK_ID, SECURITY_SURFACE_PACK]
+  [SECURITY_SURFACE_PACK_ID, SECURITY_SURFACE_PACK],
+  [DST_COVERAGE_PACK_ID, DST_COVERAGE_PACK]
 ]);
 function listBuiltinPacks() {
   return [...BUILTIN_PACKS.values()];
@@ -9620,11 +9775,11 @@ function loadCheckPack(ref, cwd) {
   const builtin = BUILTIN_PACKS.get(ref);
   if (builtin !== undefined)
     return builtin;
-  const filePath = resolve4(cwd, ref);
-  if (!existsSync7(filePath)) {
+  const filePath = resolve5(cwd, ref);
+  if (!existsSync8(filePath)) {
     throw new GatesError("unknown_pack", `Check pack "${ref}" not found in built-in registry or at ${filePath}`);
   }
-  const source = readFileSync5(filePath, "utf8");
+  const source = readFileSync6(filePath, "utf8");
   return parseCheckPackYaml(source);
 }
 async function runBuiltinCheck(handler, config, ctx) {
@@ -9634,12 +9789,15 @@ async function runBuiltinCheck(handler, config, ctx) {
   if (handler.startsWith("security-surface/")) {
     return runSecuritySurfaceHandler(handler, config, ctx);
   }
+  if (handler.startsWith("dst-coverage/")) {
+    return runDstCoverageHandler(handler, config, ctx);
+  }
   throw new GatesError("unknown_check", `Unknown built-in check handler "${handler}"`);
 }
 
 // src/runner/evaluate.ts
-import { existsSync as existsSync11, readFileSync as readFileSync9 } from "node:fs";
-import { resolve as resolve8 } from "node:path";
+import { existsSync as existsSync12, readFileSync as readFileSync10 } from "node:fs";
+import { resolve as resolve9 } from "node:path";
 
 // src/core/glob.ts
 var REGEX_SPECIAL = /[.+^$()|[\]\\]/g;
@@ -9991,8 +10149,8 @@ function runAstGrepCheck(check, ctx) {
 }
 
 // src/runner/mandate-check.ts
-import { existsSync as existsSync8, readFileSync as readFileSync6 } from "node:fs";
-import { resolve as resolve5 } from "node:path";
+import { existsSync as existsSync9, readFileSync as readFileSync7 } from "node:fs";
+import { resolve as resolve6 } from "node:path";
 
 // src/core/mandate-crypto.ts
 var MAX_JWS_LENGTH = 8192;
@@ -10461,10 +10619,10 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
 // src/runner/mandate-check.ts
 var isRecord10 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function loadJsonFromPath(path) {
-  if (!existsSync8(path))
+  if (!existsSync9(path))
     return { ok: false, error: `File not found: ${path}` };
   try {
-    return { ok: true, data: JSON.parse(readFileSync6(path, "utf8")) };
+    return { ok: true, data: JSON.parse(readFileSync7(path, "utf8")) };
   } catch {
     return { ok: false, error: `Invalid JSON in ${path}` };
   }
@@ -10473,7 +10631,7 @@ async function runMandateVerifyCheck(check, ctx) {
   let doc;
   const proofPath = check.proof_path ?? ctx.mandateProofPath;
   if (proofPath !== undefined) {
-    const loaded = loadJsonFromPath(resolve5(ctx.cwd, proofPath));
+    const loaded = loadJsonFromPath(resolve6(ctx.cwd, proofPath));
     if (!loaded.ok) {
       return {
         verdict: "fail",
@@ -10520,7 +10678,7 @@ async function runMandateVerifyCheck(check, ctx) {
     };
   }
   if (check.jwks_path !== undefined || isRecord10(doc) && typeof doc.attestation === "string" && doc.version === undefined) {
-    const jwksRes = check.jwks_path !== undefined ? loadJsonFromPath(resolve5(ctx.cwd, check.jwks_path)) : { ok: true, data: null };
+    const jwksRes = check.jwks_path !== undefined ? loadJsonFromPath(resolve6(ctx.cwd, check.jwks_path)) : { ok: true, data: null };
     if (!jwksRes.ok) {
       return {
         verdict: "fail",
@@ -10597,8 +10755,8 @@ async function runMandateVerifyCheck(check, ctx) {
 }
 
 // src/runner/receipt-check.ts
-import { existsSync as existsSync10, readFileSync as readFileSync8 } from "node:fs";
-import { resolve as resolve6 } from "node:path";
+import { existsSync as existsSync11, readFileSync as readFileSync9 } from "node:fs";
+import { resolve as resolve7 } from "node:path";
 
 // src/core/receipt.ts
 var GATES_CONTRACT_V1 = "gates-contract/v1";
@@ -10800,7 +10958,7 @@ async function evaluateStoredReceipt(collection, opts) {
 }
 
 // src/runner/receipt-io.ts
-import { existsSync as existsSync9, readdirSync as readdirSync6, readFileSync as readFileSync7, statSync as statSync5 } from "node:fs";
+import { existsSync as existsSync10, readdirSync as readdirSync6, readFileSync as readFileSync8, statSync as statSync6 } from "node:fs";
 import { join as join7 } from "node:path";
 import { gunzipSync } from "node:zlib";
 var DEFAULT_STORE_TIMEOUT_MS = 20000;
@@ -10829,13 +10987,13 @@ function buildReceiptsEndpoint(rawStoreUrl, issue, allowInsecureHttp) {
   return parsed.toString();
 }
 function extractIssueFromGithubEvent(eventPath) {
-  if (eventPath === undefined || eventPath.length === 0 || !existsSync9(eventPath))
+  if (eventPath === undefined || eventPath.length === 0 || !existsSync10(eventPath))
     return null;
   try {
-    const st = statSync5(eventPath);
+    const st = statSync6(eventPath);
     if (!st.isFile() || st.size > EVENT_FILE_MAX_BYTES)
       return null;
-    const raw = JSON.parse(readFileSync7(eventPath, "utf8"));
+    const raw = JSON.parse(readFileSync8(eventPath, "utf8"));
     if (!isRecord12(raw) || !isRecord12(raw.pull_request))
       return null;
     const pr = raw.pull_request;
@@ -10855,10 +11013,10 @@ function loadLocalReceipts(absPath, cache) {
     cache.set(key, entry);
     return entry;
   };
-  if (!existsSync9(absPath)) {
+  if (!existsSync10(absPath)) {
     return put({ ok: false, code: "receipt_source_missing", detail: `Receipt path not found: ${absPath}` });
   }
-  const st = statSync5(absPath);
+  const st = statSync6(absPath);
   const files = st.isDirectory() ? readdirSync6(absPath).filter((f) => f.endsWith(".json")).sort().map((f) => join7(absPath, f)) : st.isFile() ? [absPath] : [];
   if (files.length === 0) {
     return put({ ok: false, code: "receipt_missing", detail: `No JSON receipt files found at ${absPath}` });
@@ -10869,13 +11027,13 @@ function loadLocalReceipts(absPath, cache) {
   const all = [];
   let invalidCount = 0;
   for (const file of files) {
-    const fst = statSync5(file);
+    const fst = statSync6(file);
     if (fst.size > RECEIPT_FILE_MAX_BYTES) {
       return put({ ok: false, code: "receipt_tampered", detail: `Receipt file exceeds ${RECEIPT_FILE_MAX_BYTES}-byte cap: ${file}` });
     }
     let parsedJson;
     try {
-      parsedJson = JSON.parse(readFileSync7(file, "utf8"));
+      parsedJson = JSON.parse(readFileSync8(file, "utf8"));
     } catch {
       return put({ ok: false, code: "receipt_tampered", detail: `Invalid JSON in receipt file: ${file}` });
     }
@@ -11006,7 +11164,7 @@ async function verifyArtifactCopy(receipt) {
 }
 
 // src/runner/receipt-check.ts
-function fail(code, summary, message = summary, details) {
+function fail2(code, summary, message = summary, details) {
   return {
     verdict: "fail",
     evidence: {
@@ -11031,18 +11189,18 @@ function resolveSource(check, ctx) {
     return { code: "receipt_source_missing", error: "Check cannot specify both receipt_path and store_url" };
   }
   if (check.receipt_path !== undefined)
-    return { kind: "file", path: resolve6(ctx.cwd, check.receipt_path) };
+    return { kind: "file", path: resolve7(ctx.cwd, check.receipt_path) };
   if (check.store_url !== undefined)
     return { kind: "http", storeUrl: check.store_url };
   if (ctx.receiptsPath !== undefined && ctx.receiptStoreUrl !== undefined) {
     return { code: "receipt_source_missing", error: "Cannot specify both --receipts and --receipt-store" };
   }
   if (ctx.receiptsPath !== undefined)
-    return { kind: "file", path: resolve6(ctx.cwd, ctx.receiptsPath) };
+    return { kind: "file", path: resolve7(ctx.cwd, ctx.receiptsPath) };
   if (ctx.receiptStoreUrl !== undefined)
     return { kind: "http", storeUrl: ctx.receiptStoreUrl };
   if (ctx.receiptDefaults?.path !== undefined)
-    return { kind: "file", path: resolve6(ctx.cwd, ctx.receiptDefaults.path) };
+    return { kind: "file", path: resolve7(ctx.cwd, ctx.receiptDefaults.path) };
   if (ctx.receiptDefaults?.store_url !== undefined)
     return { kind: "http", storeUrl: ctx.receiptDefaults.store_url };
   const envUrl = ctx.env.GATES_RECEIPT_STORE_URL?.trim();
@@ -11056,15 +11214,15 @@ function resolveSource(check, ctx) {
 async function runReceiptVerifyCheck(check, ctx) {
   const issue = resolveIssueKey(check, ctx);
   if (issue === null) {
-    return fail("receipt_issue_missing", `Could not resolve an issue key for receipt:${check.gate}`, "Supply --issue, policy issue, PR branch/title key, or git branch key", { gate: check.gate });
+    return fail2("receipt_issue_missing", `Could not resolve an issue key for receipt:${check.gate}`, "Supply --issue, policy issue, PR branch/title key, or git branch key", { gate: check.gate });
   }
   const source = resolveSource(check, ctx);
   if ("error" in source)
-    return fail(source.code, source.error, source.error, { gate: check.gate, issue });
+    return fail2(source.code, source.error, source.error, { gate: check.gate, issue });
   const cache = ctx.receiptCache ?? new Map;
   const loaded = source.kind === "file" ? loadLocalReceipts(source.path, cache) : await loadRemoteReceipts(source.storeUrl, issue, check, ctx, cache);
   if (!loaded.ok)
-    return fail(loaded.code, loaded.detail, loaded.detail, { gate: check.gate, issue });
+    return fail2(loaded.code, loaded.detail, loaded.detail, { gate: check.gate, issue });
   const outcome = await evaluateStoredReceipt(loaded.collection, {
     gate: check.gate,
     issue,
@@ -11072,10 +11230,10 @@ async function runReceiptVerifyCheck(check, ctx) {
     ...check.require_human_grant !== undefined ? { requireHumanGrant: check.require_human_grant } : {}
   });
   if (!outcome.ok)
-    return fail(outcome.code, outcome.summary, outcome.detail, { gate: check.gate, issue });
+    return fail2(outcome.code, outcome.summary, outcome.detail, { gate: check.gate, issue });
   const copyErr = await verifyArtifactCopy(outcome.receipt);
   if (copyErr !== null) {
-    return fail("receipt_tampered", `Receipt ${check.gate} on ${issue} failed artifact copy verification`, copyErr, {
+    return fail2("receipt_tampered", `Receipt ${check.gate} on ${issue} failed artifact copy verification`, copyErr, {
       gate: check.gate,
       issue
     });
@@ -11083,18 +11241,18 @@ async function runReceiptVerifyCheck(check, ctx) {
   let mandateProof = outcome.mandateProof;
   const jwksPath = check.jwks_path ?? ctx.receiptDefaults?.jwks_path;
   if (jwksPath !== undefined && outcome.receipt.mandate !== undefined) {
-    const absJwks = resolve6(ctx.cwd, jwksPath);
-    if (!existsSync10(absJwks)) {
-      return fail("mandate_verification_failed", `JWKS file not found: ${absJwks}`, `JWKS file not found: ${absJwks}`, {
+    const absJwks = resolve7(ctx.cwd, jwksPath);
+    if (!existsSync11(absJwks)) {
+      return fail2("mandate_verification_failed", `JWKS file not found: ${absJwks}`, `JWKS file not found: ${absJwks}`, {
         gate: check.gate,
         issue
       });
     }
     let jwks;
     try {
-      jwks = JSON.parse(readFileSync8(absJwks, "utf8"));
+      jwks = JSON.parse(readFileSync9(absJwks, "utf8"));
     } catch {
-      return fail("mandate_verification_failed", `Invalid JWKS JSON: ${absJwks}`, "Invalid JWKS JSON", {
+      return fail2("mandate_verification_failed", `Invalid JWKS JSON: ${absJwks}`, "Invalid JWKS JSON", {
         gate: check.gate,
         issue
       });
@@ -11106,7 +11264,7 @@ async function runReceiptVerifyCheck(check, ctx) {
       ...expectedIssuer !== undefined ? { expectedIssuer } : {}
     });
     if (!stampCheck.verified) {
-      return fail("mandate_verification_failed", `Receipt MandateStamp rejected (${stampCheck.reason})`, `Stamp verification failed: ${stampCheck.reason}`, { gate: check.gate, issue });
+      return fail2("mandate_verification_failed", `Receipt MandateStamp rejected (${stampCheck.reason})`, `Stamp verification failed: ${stampCheck.reason}`, { gate: check.gate, issue });
     }
     mandateProof = {
       kind: "mandate-stamp@1",
@@ -11140,7 +11298,7 @@ async function runReceiptVerifyCheck(check, ctx) {
 }
 
 // src/runner/shell-check.ts
-import { resolve as resolve7 } from "node:path";
+import { resolve as resolve8 } from "node:path";
 function selectEnv(source, allowlist) {
   if (allowlist === undefined)
     return { ...source };
@@ -11153,7 +11311,7 @@ function selectEnv(source, allowlist) {
   return out;
 }
 function runShellCheck(check, ctx) {
-  const cwd = check.cwd !== undefined ? resolve7(ctx.cwd, check.cwd) : ctx.cwd;
+  const cwd = check.cwd !== undefined ? resolve8(ctx.cwd, check.cwd) : ctx.cwd;
   const argv = check.command !== undefined ? check.command : ["bash", "-euo", "pipefail", "-c", check.run];
   const env = selectEnv(ctx.env, check.env_allowlist);
   const res = runCommand(argv, {
@@ -11237,7 +11395,7 @@ async function executeCheckDefinition(def, configOverride, ctx) {
   }
 }
 async function evaluateGates(options) {
-  const cwd = resolve8(options.cwd);
+  const cwd = resolve9(options.cwd);
   const env = options.env ?? process.env;
   const loadedPacks = new Map;
   const checkDefs = new Map;
@@ -11252,11 +11410,11 @@ async function evaluateGates(options) {
   let policy;
   let policySha;
   if (options.policyPath !== undefined) {
-    const absPolicy = resolve8(cwd, options.policyPath);
-    if (!existsSync11(absPolicy)) {
+    const absPolicy = resolve9(cwd, options.policyPath);
+    if (!existsSync12(absPolicy)) {
       throw new GatesError("policy_not_found", `Policy file not found: ${absPolicy}`);
     }
-    policy = parseGatesPolicyYaml(readFileSync9(absPolicy, "utf8"));
+    policy = parseGatesPolicyYaml(readFileSync10(absPolicy, "utf8"));
     policySha = await policySha256(policy);
     for (const packRef of policy.packs) {
       registerPack(packRef);
@@ -11752,12 +11910,12 @@ var DEFAULT_IO = {
 `)
 };
 async function verifyAttestationFile(filePath) {
-  if (!existsSync12(filePath)) {
+  if (!existsSync13(filePath)) {
     return { ok: false, count: 0, detail: `File not found: ${filePath}` };
   }
   let raw;
   try {
-    raw = JSON.parse(readFileSync10(filePath, "utf8"));
+    raw = JSON.parse(readFileSync11(filePath, "utf8"));
   } catch {
     return { ok: false, count: 0, detail: "Invalid JSON document" };
   }
@@ -11816,7 +11974,7 @@ async function runCli(argv, io = DEFAULT_IO) {
       if (parsed.file === undefined) {
         throw new GatesError("invalid_arguments", "verify-attestation requires <file>");
       }
-      const result = await verifyAttestationFile(resolve9(cwd, parsed.file));
+      const result = await verifyAttestationFile(resolve10(cwd, parsed.file));
       io.stdout(parsed.json ? JSON.stringify(result, null, 2) : `${result.ok ? "PASS" : "FAIL"}  ${result.detail}`);
       return result.ok ? 0 : 1;
     }
@@ -11826,8 +11984,8 @@ async function runCli(argv, io = DEFAULT_IO) {
     }
     let policyPath = parsed.policyPath;
     if (policyPath === undefined && parsed.packs.length === 0) {
-      const defaultPolicy = resolve9(parsed.cwd, "gates.yaml");
-      if (existsSync12(defaultPolicy))
+      const defaultPolicy = resolve10(parsed.cwd, "gates.yaml");
+      if (existsSync13(defaultPolicy))
         policyPath = "gates.yaml";
     }
     const bundle = await evaluateGates({
@@ -11859,12 +12017,12 @@ async function runCli(argv, io = DEFAULT_IO) {
     const jsonText = `${JSON.stringify(bundle, null, 2)}
 `;
     if (parsed.outPath !== undefined) {
-      const absOut = resolve9(cwd, parsed.outPath);
+      const absOut = resolve10(cwd, parsed.outPath);
       mkdirSync2(dirname(absOut), { recursive: true });
       writeFileSync2(absOut, jsonText, "utf8");
     }
     if (parsed.prCommentPath !== undefined && prCommentBody !== undefined) {
-      const absComment = resolve9(cwd, parsed.prCommentPath);
+      const absComment = resolve10(cwd, parsed.prCommentPath);
       mkdirSync2(dirname(absComment), { recursive: true });
       writeFileSync2(absComment, prCommentBody, "utf8");
     }
