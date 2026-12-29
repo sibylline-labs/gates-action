@@ -129,3 +129,20 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 ### `v1_token_missing`
 **Cause:** Hosted v1 mode was selected without setting the `token` input.
 **Fix:** Pass `token: ${{ secrets.GATES_TOKEN }}` for hosted v1 mode, or set `pack:` / `policy:` for zero-SaaS v2 mode.
+
+## Check diagnostic slugs
+
+These appear as `diagnostics[].code` on a failed `security-surface@1` check (they are not process exit codes).
+
+### `ci-unreviewed-tag-deploy`
+**Cause:** A workflow triggers on `push: tags` (or an unfiltered `push`) and contains a deploy/release/publish job that lacks a protected job-level `environment:`, or the workflow has no main-ancestry step such as `git merge-base --is-ancestor HEAD origin/main`. Anyone able to push a tag on an unreviewed commit can reach production.
+**Fix:** Add `environment: <protected environment with required reviewers>` to every deploying job, and add a step that fails unless the tagged commit is an ancestor of `origin/main` (checkout with `fetch-depth: 0`).
+
+### `ci-unprotected-secret-workflow`
+**Cause:** A workflow triggered by `push` to anything other than a literal `main`/`master` allowlist, or by `pull_request`/`pull_request_target`, has a job that references `secrets.*` (other than `GITHUB_TOKEN`) or uses `secrets: inherit` without a job-level `environment:`. A throwaway branch can exfiltrate those secrets.
+**Fix:** Move the secret-reading job behind a protected `environment:`, restrict the trigger to `branches: [main]`, or drop the secret from the job.
+
+### `ci-workflow-unparseable`
+**Cause:** A file under `.github/workflows/` is not valid YAML, has a non-mapping root, or exceeds 1 MiB, so the check cannot verify it and fails closed.
+**Fix:** Repair the workflow file.
+
