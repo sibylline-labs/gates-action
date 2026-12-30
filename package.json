@@ -65,7 +65,7 @@
     "test:bun": "bun test ./tests",
     "test:node": "node --test tests/node-smoke.test.mjs",
     "test": "bun run build && bun run test:bun && bun run test:node",
-    "ci": "bun run build && bun run typecheck && bun run lint:ast-grep && bun run lint:pragma && bun run lint:shell && bun run lint:hygiene && bun run lint:scrub && bun run test:bun && bun run test:node"
+    "ci": "bun scripts/ci.ts"
   },
   "dependencies": {
     "@sibylline-labs/hera": "0.4.1",
