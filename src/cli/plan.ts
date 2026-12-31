@@ -36,7 +36,9 @@ const matrix = (plan: GatesPlan): string =>
   });
 
 function explanation(check: PlannedCheck): ReadonlyArray<string> {
-  return [...(check.detail !== undefined ? [check.detail] : []), ...(check.changed_paths ?? []).map((p) => `changed: ${p}`)];
+  // A detail can name a file, and a file name must not start a log line of its own.
+  const lines = [...(check.detail !== undefined ? [check.detail] : []), ...(check.changed_paths ?? []).map((p) => `changed: ${p}`)];
+  return lines.map((line) => line.replace(/\p{Cc}+/gu, " "));
 }
 
 function text(plan: GatesPlan, explain: boolean): string {

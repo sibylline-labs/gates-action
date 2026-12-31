@@ -25083,7 +25083,8 @@ var matrix = (plan) => JSON.stringify({
   include: plan.checks.filter((c) => c.decision === "run").map((c) => ({ check: c.check_id, pack: c.pack, reason: c.reason, sampled: c.sampled }))
 });
 function explanation(check) {
-  return [...check.detail !== undefined ? [check.detail] : [], ...(check.changed_paths ?? []).map((p) => `changed: ${p}`)];
+  const lines = [...check.detail !== undefined ? [check.detail] : [], ...(check.changed_paths ?? []).map((p) => `changed: ${p}`)];
+  return lines.map((line) => line.replace(/\p{Cc}+/gu, " "));
 }
 function text(plan, explain) {
   const skipped = plan.checks.filter((c) => c.decision === "skip").length;
