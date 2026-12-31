@@ -1,0 +1,69 @@
+name: attested-ci probe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  digests:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [sib-8vcpu, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0" # the version the probed repository pins
+      - run: bun tests/attested-ci/digest.ts https://github.com/sibylline-labs/eris
+
+  sign:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: sib-8vcpu
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      trusted: ${{ steps.sign.outputs.trusted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - id: sign
+        run: bun tests/attested-ci/live.ts sign "$RUNNER_TEMP/attestation.json"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gate-attestations
+          path: ${{ runner.temp }}/attestation.json
+          retention-days: 7
+
+  verify:
+    needs: sign
+    runs-on: sib-8vcpu
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: gate-attestations
+          path: ${{ runner.temp }}/attestations
+      - env:
+          TRUSTED_KEY: ${{ needs.sign.outputs.trusted }}
+        run: bun tests/attested-ci/live.ts verify "$RUNNER_TEMP/attestations/attestation.json"
