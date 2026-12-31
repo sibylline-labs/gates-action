@@ -16,7 +16,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const isText = (v: unknown): boolean => typeof v === "string" && v.length > 0;
 
 const SHAPES: Readonly<Record<string, ReadonlyArray<string>>> = {
-  issuer: ["iss", "jwks"],
+  issuer: ["iss", "jwks", "jwks_url"],
   oidc: ["iss", "jwks", "workflows"],
   mandate: ["repository", "enrolledRootKeys", "adminRootKeys", "expectedRpId", "expectedOrigin"],
 };
@@ -35,6 +35,9 @@ export function parseAttestationTrust(raw: unknown): PinnedTrust {
   if (!Array.isArray(revoked) || !revoked.every(isText)) refuse(".revoked must be a list of strings");
   const { issuer, oidc, mandate } = parts as Record<string, Record<string, unknown> | undefined>;
   if (issuer !== undefined && !isText(issuer.iss)) refuse(".issuer needs iss and jwks");
+  if (issuer !== undefined && issuer.jwks_url !== undefined && (!isText(issuer.jwks_url) || issuer.jwks !== undefined)) {
+    refuse(".issuer takes jwks or jwks_url, not both");
+  }
   if (oidc !== undefined) {
     const pinned = (w: unknown): boolean => isRecord(w) && isText(w.repository) && isText(w.job_workflow_ref);
     if (!isText(oidc.iss) || !Array.isArray(oidc.workflows) || !oidc.workflows.every(pinned)) refuse(".oidc needs iss, jwks and pinned workflows");

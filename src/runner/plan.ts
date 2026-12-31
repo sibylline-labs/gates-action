@@ -2,6 +2,7 @@
 
 import { isAttestedSkip } from "../core/attestation-verify";
 import { canonicalJson, sha256Hex } from "../core/canonical";
+import { assertHostedUrl, type HostedOptions } from "./hosted-io";
 import { describeSkip, preflightChecks } from "./preflight";
 import { resolvePlan, type EvaluateGatesOptions } from "./resolve-plan";
 
@@ -25,7 +26,10 @@ export interface GatesPlan {
   readonly warnings: ReadonlyArray<string>;
 }
 
-export async function planGates(options: EvaluateGatesOptions & { readonly skipAttested?: string }): Promise<GatesPlan> {
+export async function planGates(
+  options: EvaluateGatesOptions & { readonly skipAttested?: string; readonly hosted?: HostedOptions },
+): Promise<GatesPlan> {
+  if (options.hosted !== undefined) assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
   const { outcomes, warnings } = await preflightChecks(resolved, options);
   const checks = resolved.plan.map((req): PlannedCheck => {

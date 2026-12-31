@@ -98,6 +98,14 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 **Cause:** The job could not get an OIDC token from GitHub Actions.
 **Fix:** Give the job `permissions: id-token: write`. Pull requests from forks cannot have it.
 
+### `attestation_cache_unavailable`
+**Cause:** The hosted cache, or the `jwks_url` key set, could not be read: HTTP 402, 429, 503 or another status, a timeout, a malformed reply, or the usage cap. Without `--require-cache` this is a warning and the checks run.
+**Fix:** Check the URL, the token's `gates:read` scope and your plan, or drop `--require-cache` to fall back to running the checks.
+
+### `attestation_upload_failed`
+**Cause:** A warning: the hosted cache did not store the records this run signed. The run's verdict is unchanged.
+**Fix:** Give the token `gates:attest`, and sign with a Mandate (`--sign-proof`): records signed with a GitHub OIDC token are refused.
+
 ### `check_failed`
 **Cause:** A `shell` check exited non-zero or its executable could not be found.
 **Fix:** Inspect the check's diagnostics/stderr output, fix the failing command, and re-run `gates eval`.

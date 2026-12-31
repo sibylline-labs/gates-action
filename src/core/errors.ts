@@ -38,6 +38,8 @@ export const GATES_ERROR_CODES = [
   "sampled_audit",
   "attestation_audit_mismatch",
   "oidc_token_unavailable",
+  "attestation_cache_unavailable",
+  "attestation_upload_failed",
   "check_failed",
   "check_timeout",
   "ast_grep_unavailable",

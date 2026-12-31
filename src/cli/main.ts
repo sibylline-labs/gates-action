@@ -10,6 +10,7 @@ import { formatLinearExtension } from "../core/linear-extension";
 import { listBuiltinPacks } from "../packs/index";
 import { runGates } from "../runner/evaluate";
 import { parseGatesArgs } from "./args";
+import { hostedOptions } from "./args-hosted";
 import { PLAN_HELP_TEXT, runPlan } from "./plan";
 import { loadSigner } from "./sign";
 import { verifyAttestationFile } from "./verify";
@@ -98,6 +99,7 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
       if (existsSync(defaultPolicy)) policyPath = "gates.yaml";
     }
 
+    const hosted = hostedOptions(parsed, env);
     const signer =
       parsed.signKey !== undefined
         ? await loadSigner(
@@ -131,6 +133,7 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
       ...(parsed.receiptStoreUrl !== undefined ? { receiptStoreUrl: parsed.receiptStoreUrl } : {}),
       ...(parsed.skipAttested !== undefined ? { skipAttested: parsed.skipAttested } : {}),
       ...(signer !== undefined ? { signer } : {}),
+      ...(hosted !== undefined ? { hosted } : {}),
     });
     for (const warning of warnings) io.stderr(`warning: ${warning}`);
     for (const checkId of mismatches) {

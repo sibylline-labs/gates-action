@@ -189,11 +189,21 @@ An untracked file that no tracked `.gitignore` covers makes the tree dirty, and 
 
 The coin is `HMAC-SHA256(seed, check_id, inputs_sha, subject_sha)`, with a seed made from `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and the optional `GATES_AUDIT_SEED` secret. The commit alone cannot make a seed. Outside a CI run, and on any re-run of a workflow run, every check with a sample rate above 0 runs, so a re-run is never a second draw. A sampled check that does not pass while a signed record says it did fails the run with `attestation_audit_mismatch`. A new push is a new workflow run and a new draw.
 
+### Hosted cache
+
+`--api-url` with `--token` (or `--token-env`) adds a source of records; it adds no way to trust one.
+
+- After the inputs of each skippable check are hashed, one `POST /v1/gates/attestations/lookup` per 100 checks asks for them. A hit's record joins the local ones and passes the same verification, revocation list, age and audit sample. A `verdict_not_pass` answer runs the check whatever else is held.
+- The bearer goes only to `--api-url` (`https`, or loopback `http`); a redirect is refused and no environment variable is read unless `--token-env` names it.
+- A record names no repository, so a Mandate-signed record from the cache counts only when the trust file's `mandate.repository` equals `GITHUB_REPOSITORY`, or the `origin` remote outside Actions.
+- `attestation_trust` `issuer` may give `jwks_url` instead of `jwks`. It is read once per run, without the bearer, and only when the cache is configured; an offline run makes no request and trusts no issuer named that way.
+- `gates eval --sign-key` posts the records it signed to `POST /v1/gates/attestations`.
+
 ## 5. v1 & v2 Coexistence in `action.yml`
 
 `scripts/resolve-mode.sh` selects mode cleanly from env-passed action inputs (zero `${{ inputs.* }}` shell interpolation):
 
-- `v2` mode runs when `mode: v2`, or `pack` / `policy` is set, or `token` is empty and `gates.yaml` exists. It executes `node "$GITHUB_ACTION_PATH/dist/gates.mjs" eval` directly with zero `eris` install; when `policy` is paired with `token` (and no local `receipts` path is set), `scripts/run-v2.sh` passes `api-url` as the fallback hosted receipt-store URL so `receipt:<gate>` policies run directly in v2 mode.
+- `v2` mode runs when `mode: v2`, or `pack` / `policy` is set, or `token` is empty and `gates.yaml` exists. It executes `node "$GITHUB_ACTION_PATH/dist/gates.mjs" eval` directly with zero `eris` install; when `policy` is paired with `token` (and no local `receipts` path is set), `scripts/run-v2.sh` passes `api-url` as the fallback hosted receipt-store URL so `receipt:<gate>` policies run directly in v2 mode. When the `api-url` input is set as well as `token`, it also passes `--api-url` for the [hosted attestation cache](#hosted-cache).
 - `v1` mode preserves the exact `scripts/install-eris.sh` + `eris gate ci` pipeline for existing callers passing `token` without `pack`/`policy`, failing closed if `token` is empty.
 
 ## 6. `linear:extension` v1 PR Comment Formatter

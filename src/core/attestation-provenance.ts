@@ -23,7 +23,12 @@ export interface PinnedWorkflow {
 export interface AttestationTrust {
   /** The organisation a record may name. Required for Tier-A, because one issuer signs for many. */
   readonly org_id?: string;
-  readonly issuer?: { readonly iss: string; readonly jwks: unknown };
+  readonly issuer?: {
+    readonly iss: string;
+    readonly jwks: unknown;
+    /** Where the key set is published. Read only by a run that consults the hosted cache. */
+    readonly jwks_url?: string;
+  };
   readonly oidc?: { readonly iss: string; readonly jwks: unknown; readonly workflows: ReadonlyArray<PinnedWorkflow> };
   readonly mandate?: {
     /** The repository a `ci:attest` scope must cover, `owner/name`. */

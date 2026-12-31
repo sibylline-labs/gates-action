@@ -151,6 +151,29 @@ jobs:
           attestations-in: ${{ runner.temp }}/attestations
 ```
 
+## Hosted attestation cache (optional)
+
+Signed records can also be stored in and looked up from a hosted cache. Nothing is sent unless you name both the URL and the token:
+
+```bash
+gates eval --policy gates.yaml --base origin/main --sign-key ephemeral \
+  --api-url https://api.sibylline.group --token-env GATES_TOKEN
+```
+
+```yaml
+      - uses: sibylline-labs/gates-action@v2
+        with:
+          policy: gates.yaml
+          base-ref: origin/${{ github.base_ref }}
+          api-url: https://api.sibylline.group
+          token: ${{ secrets.GATES_TOKEN }}
+```
+
+- A lookup needs `gates:read`; storing what `--sign-key` signed needs `gates:attest`.
+- A cached record is verified here like a file: it skips a check only when the base branch's `accept_attestation` and `attestation_trust` accept it. A Mandate-signed one also needs `mandate.repository` to be the repository being checked.
+- When the cache cannot be read (HTTP 402, 429, 503, a timeout, any other failure) the run warns `attestation_cache_unavailable` and runs the checks. `--require-cache` exits 1 instead.
+- A failed upload warns `attestation_upload_failed` and does not fail the run. The hosted service does not accept records signed with a GitHub OIDC token; sign with a Mandate (`--sign-proof`) to share them.
+
 ## Hosted Gates v1 Compatibility (`eris gate ci`)
 
 Existing v1 workflows continue working with zero changes. When `token` is provided without `pack` or `policy`, the action installs [eris](https://github.com/sibylline-labs/eris) (verifying `SHA256SUMS`) and executes `eris gate ci`:
@@ -220,7 +243,8 @@ jobs:
 | Input | Required | Default | Description |
 | --- | --- | --- | --- |
 | `token` | v1 only | `""` | Gates service token with `gates:read` scope (used in v1 mode, and in v2 mode when a policy requires hosted gate receipts). |
-| `api-url` | no | `https://api.sibylline.group` | Base URL of the Gates API (v1 mode, and v2 hosted receipt fallback when `token` is set). |
+| `api-url` | no | `""` | Base URL of the Gates API; `https://api.sibylline.group` when empty (v1 mode, and v2 hosted receipt fallback). Set it with `token` to turn on the [hosted attestation cache](#hosted-attestation-cache-optional). |
+| `require-cache` | no | `"false"` | Fail the run when the hosted cache cannot be read, instead of running the checks. |
 | `eris-version` | no | `""` | `eris` release tag to install (empty installs latest). |
 | `eris-repository` | no | `sibylline-labs/eris` | GitHub repository carrying `eris` releases. |
 | `eris-token` | no | `${{ github.token }}` | Token used to read releases of `eris-repository`. |
