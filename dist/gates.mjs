@@ -22094,10 +22094,6 @@ async function runMandateVerifyCheck(check, ctx) {
   };
 }
 
-// src/runner/monotone-check.ts
-import { existsSync as existsSync12, readFileSync as readFileSync10 } from "node:fs";
-import { resolve as resolve11 } from "node:path";
-
 // src/runner/receipt-check.ts
 import { resolve as resolve10 } from "node:path";
 
@@ -22615,11 +22611,9 @@ async function runReceiptVerifyCheck(check, ctx) {
   };
 }
 
-// src/runner/monotone-check.ts
-var MONOTONE_CHECK_ID = "policy/monotone";
-var MONOTONE_PACK = "policy-monotone@2";
-var WIDEN_RECEIPT_GATE = "surface-widen";
-var WIDEN_SURFACE = "gates-policy";
+// src/runner/waiver-proof.ts
+import { existsSync as existsSync12, readFileSync as readFileSync10 } from "node:fs";
+import { resolve as resolve11 } from "node:path";
 var isRecord19 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function workRefs(ctx) {
   const pull = /^refs\/pull\/([1-9][0-9]*)\//.exec(ctx.env.GITHUB_REF ?? "")?.[1];
@@ -22629,16 +22623,19 @@ function workRefs(ctx) {
     ...ctx.issue !== undefined && !ctx.issue.startsWith("PR-") ? [`linear:${ctx.issue}`] : []
   ];
 }
-var widenScope = (workRef) => `mandate:surface:widen?surface=${WIDEN_SURFACE}&work_ref=${workRef}`;
-function approves(signedScope, workRef) {
-  const params = parseMandateScope(signedScope)?.params;
-  return params?.get("surface") === WIDEN_SURFACE && params.get("work_ref") === workRef && mandateScopeCovers(signedScope, widenScope(workRef));
+function names(signedScope, requiredScope) {
+  const signed = parseMandateScope(signedScope);
+  const required = parseMandateScope(requiredScope);
+  if (signed === null || required === null || signed.verb !== required.verb)
+    return false;
+  return [...required.params].every(([key, value]) => signed.params.get(key) === value) && mandateScopeCovers(signedScope, requiredScope);
 }
-function readJson3(path) {
-  if (!existsSync12(path))
+function readWaiverProof(path, ctx) {
+  const abs = resolve11(ctx.cwd, path);
+  if (!existsSync12(abs))
     return;
   try {
-    return JSON.parse(readFileSync10(path, "utf8"));
+    return JSON.parse(readFileSync10(abs, "utf8"));
   } catch {
     return;
   }
@@ -22655,12 +22652,12 @@ function baseKeys(ctx) {
     return;
   }
 }
-async function verifyWaiver(doc, ctx) {
+async function verifyWaiverProof(doc, requirement, ctx) {
   const jwks = baseKeys(ctx);
   if (jwks === undefined || !isRecord19(doc))
     return;
   for (const workRef of workRefs(ctx)) {
-    const requiredScope = widenScope(workRef);
+    const requiredScope = `${requirement.act}&work_ref=${workRef}`;
     if (doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
       const root = normalizeP256PublicJwk(isRecord19(doc.root) ? doc.root.public_key_jwk : undefined);
       const pinned = root !== null && jwks.keys.map(normalizeP256PublicJwk).some((key) => key?.x === root.x && key.y === root.y);
@@ -22668,7 +22665,7 @@ async function verifyWaiver(doc, ctx) {
         return;
       const now = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
       const proof = await verifyMandateOfflineProof(doc, { requiredScope, ...now !== undefined ? { now } : {} });
-      if (proof.ok && proof.coveredBy !== null && approves(proof.coveredBy, workRef)) {
+      if (proof.ok && proof.coveredBy !== null && names(proof.coveredBy, requiredScope) && !(requirement.undelegated && proof.depth > 0)) {
         return { kind: MANDATE_OFFLINE_PROOF_VERSION, chain_digest: proof.chainDigest, root_digest: proof.rootDigest, scope: proof.coveredBy, depth: proof.depth };
       }
       continue;
@@ -22678,12 +22675,18 @@ async function verifyWaiver(doc, ctx) {
     if (expectedOrgId === undefined)
       return;
     const stamp = await verifyMandateStamp(doc, jwks, { requiredScope, expectedOrgId, ...expectedIssuer !== undefined ? { expectedIssuer } : {} });
-    if (stamp.verified && approves(stamp.scope, workRef)) {
+    if (stamp.verified && names(stamp.scope, requiredScope) && !(requirement.undelegated && doc.id !== doc.root_id)) {
       return { kind: "mandate-stamp@1", chain_digest: stamp.chain_digest, scope: stamp.scope, kid: stamp.kid, ...stamp.iss !== undefined ? { issuer: stamp.iss } : {} };
     }
   }
   return;
 }
+
+// src/runner/monotone-check.ts
+var MONOTONE_CHECK_ID = "policy/monotone";
+var MONOTONE_PACK = "policy-monotone@2";
+var WIDEN_RECEIPT_GATE = "surface-widen";
+var WIDEN = { act: "mandate:surface:widen?surface=gates-policy", undelegated: false };
 async function runMonotoneCheck(deltas, waiverProofPath, ctx) {
   const line = (d) => `${d.subject} ${d.field}: ${d.detail}`;
   const wider = deltas.filter((d) => d.verdict === "wider");
@@ -22697,11 +22700,11 @@ async function runMonotoneCheck(deltas, waiverProofPath, ctx) {
     details,
     diagnostics: wider.map((d) => ({ code: "policy_widened", severity: "error", message: line(d) }))
   };
-  let proof = waiverProofPath !== undefined ? await verifyWaiver(readJson3(resolve11(ctx.cwd, waiverProofPath)), ctx) : undefined;
+  let proof = waiverProofPath !== undefined ? await verifyWaiverProof(readWaiverProof(waiverProofPath, ctx), WIDEN, ctx) : undefined;
   if (proof === undefined) {
     const receipt = await runReceiptVerifyCheck({ id: MONOTONE_CHECK_ID, kind: "receipt-verify", gate: WIDEN_RECEIPT_GATE, allow_skipped: false }, ctx);
     if (receipt.verdict === "pass")
-      proof = await verifyWaiver(receipt.mandateStamp, ctx);
+      proof = await verifyWaiverProof(receipt.mandateStamp, WIDEN, ctx);
   }
   if (proof === undefined)
     return { verdict: "fail", evidence };
@@ -23168,27 +23171,14 @@ function runShellCheck(check, ctx) {
 }
 
 // src/runner/evaluate.ts
-async function tryApplyMandateWaiver(checkId, waiverProofPath, ctx) {
-  const candidates = [
-    `mandate:gate:skip?gate=${checkId}`,
-    `mandate:gate:waive_evidence?requirement=${checkId}`
-  ];
-  for (const requiredScope of candidates) {
-    const res = await runMandateVerifyCheck({
-      id: `waiver/${checkId}`,
-      kind: "mandate-verify",
-      proof_path: waiverProofPath,
-      required_scope: requiredScope
-    }, ctx);
-    if (res.verdict === "pass" && res.mandateProof !== undefined) {
-      return {
-        waived: true,
-        proof: res.mandateProof,
-        reason: `Waived by verified Mandate proof (${res.mandateProof.scope})`
-      };
-    }
+async function findMandateWaiver(checkId, waiverProofPath, ctx) {
+  const doc = readWaiverProof(waiverProofPath, ctx);
+  for (const act of [`mandate:gate:skip?gate=${checkId}`, `mandate:gate:waive_evidence?requirement=${checkId}`]) {
+    const proof = await verifyWaiverProof(doc, { act, undelegated: true }, ctx);
+    if (proof !== undefined)
+      return proof;
   }
-  return { waived: false };
+  return;
 }
 async function executeCheckDefinition(def, configOverride, ctx) {
   switch (def.kind) {
@@ -23314,13 +23304,13 @@ async function evaluateGates(options) {
       result = await executeCheckDefinition(entry.def, cfg, runCtx);
     }
     if (result.verdict === "fail" && req.pack !== MONOTONE_PACK && options.waiverProofPath !== undefined) {
-      const waiver = await tryApplyMandateWaiver(req.check_id, options.waiverProofPath, runCtx);
-      if (waiver.waived) {
+      const waiver = await findMandateWaiver(req.check_id, options.waiverProofPath, runCtx);
+      if (waiver !== undefined) {
         result = {
           verdict: "waived",
           evidence: result.evidence,
-          mandateProof: waiver.proof,
-          waiverReason: waiver.reason,
+          mandateProof: waiver,
+          waiverReason: `Waived by verified Mandate proof (${waiver.scope})`,
           ...result.legacyReceipt !== undefined ? { legacyReceipt: result.legacyReceipt } : {}
         };
       }
@@ -23595,7 +23585,7 @@ Options:
   --actor <name>               Actor identity recorded in attestations
   --onboarding-url <url>       URL for launch-readiness/zero-flag-onboarding HTTP smoke probe
   --mandate-proof <file>       Path to mandate-proof@1 or MandateStamp JSON file
-  --waiver-proof <file>        Path to Mandate proof waiving a failed check
+  --waiver-proof <file>        Path to a Mandate waiving one failed check (needs --base)
   --issue <key>                Issue key for stored gate-receipt checks (defaults to PR/branch key)
   --receipts <path>            Local JSON file or directory of stored gate receipts
   --receipt-store <url>        Base URL of a gates-contract/v1 receipt store (reads bearer from env)

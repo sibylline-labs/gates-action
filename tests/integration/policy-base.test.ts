@@ -38,15 +38,20 @@ const publicJwk = async (pair: CryptoKeyPair): Promise<Record<string, string>> =
 const es256 = async (pair: CryptoKeyPair, bytes: Uint8Array<ArrayBuffer>): Promise<string> =>
   base64UrlEncode(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, bytes)));
 
-async function stamp(pair: CryptoKeyPair, scope: string, org = "org_acme"): Promise<Record<string, string>> {
-  const ids = { use_id: "use_1", root_id: "root_1", scope, chain_digest: "digest" };
+async function stamp(pair: CryptoKeyPair, scope: string, org = "org_acme", rootId = "root_1"): Promise<Record<string, string>> {
+  const ids = { use_id: "use_1", root_id: rootId, scope, chain_digest: "digest" };
   const claims = { ...ids, mandate_id: "mnd_1", org_id: org };
   const signed = `${base64UrlEncode(utf8Encode(JSON.stringify({ alg: "ES256", kid: "v1" })))}.${base64UrlEncode(utf8Encode(JSON.stringify(claims)))}`;
   return { id: "mnd_1", ...ids, attestation: `${signed}.${await es256(pair, utf8Encode(signed))}` };
 }
 
-async function offlineProof(pair: CryptoKeyPair, scope: string): Promise<unknown> {
-  const request = { request_id: "req_1", iat: 1760000000, exp: 1999999999, max_depth: 0, max_uses: 1, scopes: [scope] };
+/** With `grant`, the root signs that broader scope and its holder narrows it to `scope` in one link. */
+async function offlineProof(pair: CryptoKeyPair, scope: string, grant?: string): Promise<unknown> {
+  const terms = { iat: 1760000000, exp: 1999999999, max_depth: 0, max_uses: 1, scopes: [scope] };
+  const holder = { cnf: { jwk: await publicJwk(pair) }, max_depth: 1 };
+  const request = { request_id: "req_1", ...terms, ...(grant !== undefined ? { ...holder, scopes: [grant] } : {}) };
+  const link = [{ alg: "ES256", typ: "mandate-link+jws" }, { ...terms, parent_digest: await sha256Base64Url(canonicalJson(request)) }]
+    .map((part) => base64UrlEncode(utf8Encode(JSON.stringify(part)))).join(".");
   const authData = new Uint8Array(37);
   authData.set(await sha256("gates.example"), 0);
   authData[32] = 0x05;
@@ -61,7 +66,7 @@ async function offlineProof(pair: CryptoKeyPair, scope: string): Promise<unknown
       public_key_jwk: await publicJwk(pair),
       webauthn: { rpId: "gates.example", authenticatorData: base64UrlEncode(authData), clientDataJSON: base64UrlEncode(clientData), signature: await es256(pair, signed) },
     },
-    links: [],
+    links: grant !== undefined ? [`${link}.${await es256(pair, utf8Encode(link))}`] : [],
   };
 }
 
@@ -176,6 +181,39 @@ describe("integration/policy-base", () => {
     const anyOrg = (policy: string) => policy.replace("  expected_org_id: org_acme\n", "");
     const unpinned = await pullRequest({ "gates.yaml": anyOrg(WIDER) }, anyOrg(POLICY));
     expect(await verdictFor(await stamp(signer, PR_SCOPE), unpinned)).toBe("fail");
+  });
+
+  // admits: integration: whether a waiver holds depends on signed claims, the base commit's keys and the run's own pull request together; each refused row is a proof no person signed for this check on this change.
+  test("waives a failed check only under an undelegated Mandate for that check and this pull request", async () => {
+    const id = "receipt/adversarial-review";
+    const scope = `mandate:gate:skip?gate=${id}&work_ref=github:acme/repo/pull/7`;
+    const direct = (pair: CryptoKeyPair, signed: string, org?: string) => stamp(pair, signed, org, "mnd_1");
+    const twoGates = POLICY.replace("allow_skipped: false }]", "allow_skipped: false }, { receipt: plan-review }]");
+    const dir = await pullRequest({ "src/auth.ts": "changed\n" }, twoGates);
+    const verdicts = async (proof: unknown, extra: Partial<EvaluateGatesOptions> = {}): Promise<ReadonlyArray<string>> => {
+      put(dir, { "waiver.json": proof });
+      return (await evaluate(dir, { waiverProofPath: "waiver.json", ...extra })).attestations.map((a) => `${a.check_id}:${a.verdict}`);
+    };
+    const waived = [`${id}:waived`, "receipt/plan-review:fail"];
+    const refused = [`${id}:fail`, "receipt/plan-review:fail"];
+
+    expect(await verdicts(await direct(signer, scope))).toEqual(waived);
+    expect(await verdicts(await direct(signer, scope.replace("mandate:", "sr:us:mandate:")))).toEqual(waived);
+    expect(await verdicts(await offlineProof(signer, scope))).toEqual(waived);
+    expect(await verdicts(await direct(signer, scope.replace("gate:skip?gate", "gate:waive_evidence?requirement")))).toEqual(waived);
+
+    expect(await verdicts(await offlineProof(stranger, scope))).toEqual(refused);
+    expect(await verdicts(await direct(stranger, scope))).toEqual(refused);
+    expect(await verdicts(await direct(signer, scope, "org_other"))).toEqual(refused);
+    expect(await verdicts(await direct(signer, scope.replace("pull/7", "pull/6")))).toEqual(refused);
+    expect(await verdicts(await direct(signer, `mandate:gate:skip?gate=${id}`))).toEqual(refused);
+    expect(await verdicts(await direct(signer, "mandate:gate:skip?work_ref=github:acme/repo/pull/7"))).toEqual(refused);
+    expect(await verdicts(await direct(signer, "mandate:role:tpm@3?work_ref=github:acme/repo/pull/7"))).toEqual(refused);
+    expect(await verdicts(await direct(signer, `mandate:role:tpm@3?gate=${id}&work_ref=github:acme/repo/pull/7`))).toEqual(refused);
+    expect(await verdicts(await stamp(signer, scope))).toEqual(refused);
+    expect(await verdicts(await offlineProof(signer, scope, "mandate:role:tpm@3?work_ref=github:acme/repo/pull/7"))).toEqual(refused);
+
+    expect(await verdicts(await direct(signer, scope), { baseRef: "", changedFiles: ["src/auth.ts"] })).toEqual(refused);
   });
 
   // admits: integration: a local receipt file is written by the PR itself, so its plain-text grant proves nothing; only the stamp inside it is signed.

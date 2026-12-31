@@ -44,7 +44,7 @@ inputs:
     required: false
     default: ""
   waiver-proof:
-    description: Optional path to a Mandate proof waiving a failed check.
+    description: Optional path to a Mandate that waives one failed check on this pull request. Needs base-ref and a base policy with receipts.jwks_path.
     required: false
     default: ""
   receipts:
