@@ -41,6 +41,26 @@ describe("runner/workspace-closure", () => {
     const app = (spec: string) => ({ "packages/app/package.json": pkg("app", { dependencies: { tool: spec } }), "tools/x/index.js": "" });
     expect(inputs(app("file:../../tools/x"))).toContain("tools/x/index.js");
     expect(inputs(app("link:../../tools/x/"))).toContain("tools/x/index.js");
+    expect(inputs(app("../../tools/x"))).toContain("tools/x/index.js");
+    expect(inputs(app("patch:z@npm%3A1.0.0#~/tools/x/index.js&optional!builtin<z>"))).toContain("tools/x/index.js");
+    for (const local of ["file:tools/x", "./tools/x", "link:tools/x"]) {
+      const rootPackage = (extra: Record<string, unknown>) => ({ "package.json": JSON.stringify({ workspaces: ["packages/*"], ...extra }), "tools/x/index.js": "" });
+      for (const extra of [
+        { dependencies: { tool: local } },
+        { resolutions: { tool: local } },
+        { pnpm: { overrides: { tool: local } } },
+        { workspaces: { packages: ["packages/*"], catalog: { tool: local } } },
+        { catalogs: { dev: { tool: local } } },
+      ]) {
+        expect(inputs(rootPackage(extra))).toContain("tools/x/index.js");
+      }
+      expect(inputs({ ...rootPackage({}), "pnpm-workspace.yaml": `overrides:\n  tool: "${local}"\n` })).toContain("tools/x/index.js");
+    }
+    for (const spec of ["npm:other", "npm:other@1", "workspace:packages/other", "workspace:other@^1", "workspace:../other"]) {
+      expect(inputs(app(spec))).toContain("packages/other/package.json");
+    }
+    // The root package's files are every file no other package owns.
+    expect(inputs(app("link:../.."))).toContain("README.md");
     const root = JSON.stringify({ workspaces: { packages: ["./packages/*/"] }, overrides: { a: { b: "file:./tools/x" } }, patchedDependencies: { "z@1.0.0": "fixes/z.patch" } });
     const viaRoot = inputs({ "package.json": root, "tools/x/index.js": "", "fixes/z.patch": "", "patches/y.patch": "" });
     expect(viaRoot).toEqual(expect.arrayContaining(["tools/x/index.js", "fixes/z.patch", "patches/y.patch"]));
@@ -60,6 +80,12 @@ describe("runner/workspace-closure", () => {
       () => inputs({ "pnpm-workspace.yaml": "packages: [" }),
       () => inputs(app("file:../../../outside")),
       () => inputs(app("file:../../untracked")),
+      () => inputs(app("file:/opt/tool")),
+      () => inputs(app("/opt/tool")),
+      () => inputs(app("~/tool")),
+      () => inputs(app("link:tool")),
+      () => inputs(app("workspace:*")),
+      () => inputs(app("patch:z@npm%3A1.0.0#./gone.patch")),
     ];
     for (const run of cases) expect(run).toThrow(expect.objectContaining({ code: "inputs_unresolved" }));
   });

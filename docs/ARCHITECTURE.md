@@ -138,9 +138,9 @@ The comparison covers the policy, its packs, vocabularies and signing keys. It d
 
 - **OIDC**: the token's audience is the [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278) thumbprint URI of the signing key, so it is useless with any other key or service. `repository` and `job_workflow_ref` must equal one pin exactly, and a pin names `refs/heads/` or `refs/tags/`, never a pull request ref or a pattern. The run's ref must be protected (`ref_protected`), its event must be `push`, `schedule` or `workflow_dispatch`, and its `sha` must be the record's `subject_sha`.
 - **A pull request run never earns Tier-B**, even when it calls a pinned reusable workflow: the pull request's code runs in the job that can ask for the token. On a branch with no protection, `ref_protected` is `"false"` and Tier-B is out of reach.
-- **A workflow shared from another repository**: the token does not say whether that workflow's own ref is protected. The pin vouches for it.
-- **Mandates**: the scope is `ci:attest?repo=<owner/name>&pack=<pack>&tier=<tier>`, and a scope with no `tier` grants none. An offline Mandate cannot be revoked, so its root may last at most 8 hours.
-- Tokens and Mandates are judged at the time the record was signed, because a token lives five minutes.
+- **A workflow shared from another repository**: the token does not say whether that workflow's own ref is protected, so the pin vouches for it. A run on any protected branch of `repository` may call it, so protect only branches whose code is reviewed.
+- **Mandates**: the scope is `ci:attest?repo=<owner/name>&pack=<pack>&tier=<tier>`, with exactly these three parameters. A scope that leaves one out or adds another grants nothing. An offline Mandate cannot be revoked, so its root may last at most 8 hours.
+- Tokens and Mandates are judged at the time the record says it was signed, because a token lives five minutes. A stolen key can backdate a record to when its Mandate was live, and the maximum age bounds how long that works.
 
 ### Skipping
 
@@ -150,7 +150,7 @@ The comparison covers the policy, its packs, vocabularies and signing keys. It d
 
 `attestCheck()` runs a `shell` check that declares [`inputs`](PACKS.md#declaring-inputs) and signs the result, pass or fail.
 
-- The files, their modes and the list of files must equal `HEAD` before and after the run. `git status` misses edits hidden by index flags, local excludes, local git config, a restored timestamp or an untracked `.gitignore`, so the files themselves are hashed. Submodules and clean filters such as Git LFS cannot be sealed this way and are refused.
+- The files, their modes and the list of files must equal `HEAD` before and after the run. `git status` misses edits hidden by index flags, local excludes, local git config, a restored timestamp or an untracked `.gitignore`, so the files themselves are listed and hashed, and only an ignore rule that `HEAD` holds may excuse an extra file. Submodules and clean filters such as Git LFS cannot be sealed this way and are refused.
 - The check sees `PATH`, `HOME` and the variables it allowlists. The locale is fixed.
 - The signer is built after the run, so a token does not expire while the check works.
 

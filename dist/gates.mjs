@@ -7596,7 +7596,7 @@ var LIST_MAX = 256;
 var RUNTIME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 var ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 var OS_ARCH_RE = /^(?:linux|darwin|windows)-(?:x64|arm64)$/;
-var SIGNING_ENV_RE = /^ACTIONS_ID_TOKEN_REQUEST_/;
+var SIGNING_ENV_RE = /^ACTIONS_ID_TOKEN_REQUEST_/i;
 var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isInside = (path) => !/[\\\0]/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 function validateCheckInputs(raw, ctx) {
@@ -7868,6 +7868,8 @@ function validateCheck(raw, idx) {
       }
       const cwd = optString(raw, "cwd", ctx);
       const env_allowlist = optStringArray(raw, "env_allowlist", ctx);
+      if (raw.inputs !== undefined && env_allowlist?.some((name) => SIGNING_ENV_RE.test(name)))
+        throw new GatesError("pack_invalid", `${ctx}.env_allowlist must not pass the signing token to the check`);
       return {
         ...base,
         kind: "shell",

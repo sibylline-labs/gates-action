@@ -7,7 +7,7 @@ import type { MandateProofRef } from "./attestation";
 import { jwkThumbprintUri, OIDC_CREDENTIAL_KIND, type AttestationCredential } from "./attestation-credential";
 import type { GateAttestationV3, RunnerClass } from "./attestation-v3";
 import { normalizeP256PublicJwk, parseCompactJws, type P256PublicJwk } from "./mandate-crypto";
-import { findCoveringMandateScope, parseMandateScope } from "./mandate-scope";
+import { parseMandateScope } from "./mandate-scope";
 import { MANDATE_OFFLINE_PROOF_VERSION, verifyMandateOfflineProof } from "./mandate-verify";
 import { CLOCK_SKEW_SECONDS, verifyOidcToken } from "./oidc-verify";
 
@@ -116,10 +116,14 @@ async function fromMandate(record: GateAttestationV3, proof: unknown, trust: Att
     return refuse("signer_untrusted", `An offline Mandate may last at most ${OFFLINE_MANDATE_MAX_SECONDS} seconds`);
   }
   if (res.holderKey === null) return refuse("signer_untrusted", "The Mandate names no signing key");
-  // A scope with no tier would cover every tier, so it is not a grant of this one.
-  const explicit = res.scopes.filter((s) => parseMandateScope(s)?.params.has("tier") === true);
-  const scope = findCoveringMandateScope(explicit, `mandate:ci:attest?repo=${pins.repository}&pack=${record.pack}&tier=${tier}`);
-  if (scope === null) return refuse("signer_untrusted", `The Mandate grants no ci:attest ${tier} for this repository and pack`);
+  // Exact, not covering: a scope that leaves one out would grant every repository, pack or tier, and one
+  // that adds a parameter sets a condition this verifier does not check.
+  const wanted = { repo: pins.repository, pack: record.pack, tier };
+  const scope = res.scopes.find((raw) => {
+    const parsed = parseMandateScope(raw);
+    return parsed?.verb === "ci:attest" && parsed.params.size === 3 && Object.entries(wanted).every(([k, v]) => parsed.params.get(k) === v);
+  });
+  if (scope === undefined) return refuse("signer_untrusted", `The Mandate grants no ci:attest ${tier} for this repository and pack`);
   return {
     ok: true,
     key: res.holderKey,

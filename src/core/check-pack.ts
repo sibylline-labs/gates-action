@@ -6,7 +6,7 @@
  */
 
 import { parseDocument } from "yaml";
-import { validateCheckInputs, type CheckInputs } from "./check-inputs";
+import { SIGNING_ENV_RE, validateCheckInputs, type CheckInputs } from "./check-inputs";
 import { GatesError } from "./errors";
 import { GATE_NAME_RE, validateReceiptOptions, type ReceiptSharedOptions } from "./receipt-config";
 
@@ -155,6 +155,7 @@ function validateCheck(raw: unknown, idx: number): CheckDefinition {
       }
       const cwd = optString(raw, "cwd", ctx);
       const env_allowlist = optStringArray(raw, "env_allowlist", ctx);
+      if (raw.inputs !== undefined && env_allowlist?.some((name) => SIGNING_ENV_RE.test(name))) throw new GatesError("pack_invalid", `${ctx}.env_allowlist must not pass the signing token to the check`);
       return {
         ...base,
         kind: "shell",

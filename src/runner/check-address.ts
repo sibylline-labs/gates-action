@@ -3,6 +3,7 @@
 import { readFileSync, readlinkSync } from "node:fs";
 import { join, posix } from "node:path";
 import { computeEnvDigest, computeInputsSha, type InputFile } from "../core/attestation-inputs";
+import { SIGNING_ENV_RE } from "../core/check-inputs";
 import type { ShellCheckDefinition } from "../core/check-pack";
 import { GatesError } from "../core/errors";
 import { matchesGlobList } from "../core/glob";
@@ -24,7 +25,10 @@ const VERSION_RE = /(?:^|[^0-9A-Za-z.])v?([0-9]+(?:\.[0-9A-Za-z+-]+)+)/;
 
 /** Every variable an addressed run may see beyond the fixed ones. */
 function allowedNames(check: ShellCheckDefinition): ReadonlyArray<string> {
-  return [...new Set([...(check.env_allowlist ?? []), ...(check.inputs?.env_profile.env_allowlist ?? [])])];
+  const names = [...new Set([...(check.env_allowlist ?? []), ...(check.inputs?.env_profile.env_allowlist ?? [])])];
+  // A definition built in code has not been through the pack parser.
+  if (names.some((name) => SIGNING_ENV_RE.test(name))) throw unresolved(`${check.id} would pass the signing token to the check`);
+  return names;
 }
 
 /**

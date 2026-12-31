@@ -5,8 +5,8 @@
  * which the process that edited the tree can set, so this hashes the files themselves.
  */
 
-import { lstatSync, readlinkSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { InputFile } from "../core/attestation-inputs";
 import { runCommand } from "./exec";
 
@@ -44,7 +44,7 @@ function read(cwd: string, env: Readonly<Record<string, string | undefined>>): S
   };
   const list = (out: string): ReadonlyArray<string> => out.split("\0").filter(Boolean);
 
-  // From a subdirectory, git lists untracked files below it only.
+  // Git resolves a subdirectory, or a configured core.worktree, to some other root than the one read here.
   if (realpathSync(git(["rev-parse", "--show-toplevel"]).replace(/\r?\n$/, "")) !== realpathSync(cwd)) {
     throw new Unsealed("the working directory is not the repository root");
   }
@@ -56,9 +56,19 @@ function read(cwd: string, env: Readonly<Record<string, string | undefined>>): S
   });
 
   if (git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]) !== "") throw new Unsealed("git status is not clean");
-  // Only .gitignore files count here, so an entry in .git/info/exclude cannot hide a file.
-  if (git(["ls-files", "--others", "-z", "--exclude-per-directory=.gitignore"]) !== "") throw new Unsealed("a local exclude hides an untracked file");
-  refuseUntrackedIgnores(files);
+  const tracked = new Set(files.map((f) => f.path));
+  const extra = walk(cwd).filter((path) => !tracked.has(path));
+  const ignored = new Set<string>();
+  if (extra.length > 0) {
+    const fields = git(["check-ignore", "-v", "-z", "--no-index", "--stdin"], extra.map((path) => `${path}\0`).join(""), [0, 1]).split("\0");
+    for (let i = 0; i + 3 < fields.length; i += 4) {
+      const [source, , pattern, path] = fields.slice(i, i + 4) as [string, string, string, string];
+      // An ignore rule counts only when HEAD holds it. Anything else could have been written to hide a file.
+      if (tracked.has(source) && !pattern.startsWith("!")) ignored.add(path);
+    }
+  }
+  const hidden = extra.find((path) => !ignored.has(path));
+  if (hidden !== undefined) throw new Unsealed(`${hidden} is neither tracked nor ignored by a tracked .gitignore`);
 
   const regular: Array<InputFile> = [];
   for (const file of files) {
@@ -75,25 +85,26 @@ function read(cwd: string, env: Readonly<Record<string, string | undefined>>): S
       throw new Unsealed(`${file.path} is a submodule`);
     }
   }
-  const hashes = git(["hash-object", "--no-filters", "--stdin-paths"], regular.map((f) => `${f.path}\n`).join("")).split("\n");
+  // Without `./`, git would unquote a path that starts with a quotation mark.
+  const hashes = git(["hash-object", "--no-filters", "--stdin-paths"], regular.map((f) => `./${f.path}\n`).join("")).split("\n");
   const changed = regular.find((file, i) => hashes[i] !== file.blob_sha);
   if (changed !== undefined) throw new Unsealed(`${changed.path} differs from HEAD`);
   return { subject_sha, files };
+}
 
-  /** An untracked .gitignore holding `*` hides itself and its neighbours. It counts only where a tracked rule already ignores its directory. */
-  function refuseUntrackedIgnores(tracked: ReadonlyArray<InputFile>): void {
-    const dirs = list(git(["ls-files", "--others", "-z", "--", ":(glob)**/.gitignore"])).map((path) => dirname(path));
-    if (dirs.length === 0) return;
-    const paths = new Set(tracked.map((f) => f.path));
-    const fields = git(["check-ignore", "-v", "-z", "--no-index", "--stdin"], dirs.map((d) => `${d}\0`).join(""), [0, 1]).split("\0");
-    const ignored = new Set<string>();
-    for (let i = 0; i + 3 < fields.length; i += 4) {
-      const [source, , pattern, path] = fields.slice(i, i + 4) as [string, string, string, string];
-      if (paths.has(source) && !pattern.startsWith("!")) ignored.add(path);
+/** Every file on disk but git's own. Git's listing leaves out what sits in a nested `.git` directory. */
+function walk(root: string): ReadonlyArray<string> {
+  const found: Array<string> = [];
+  const pending = [""];
+  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      const path = `${dir}${entry.name}`;
+      if (path === ".git") continue;
+      if (entry.isDirectory()) pending.push(`${path}/`);
+      else found.push(path);
     }
-    const hiding = dirs.find((dir) => !ignored.has(dir));
-    if (hiding !== undefined) throw new Unsealed(`${hiding}/.gitignore is not tracked`);
   }
+  return found;
 }
 
 export function readSealedTree(cwd: string, env: Readonly<Record<string, string | undefined>> = process.env): SealedTreeResult {

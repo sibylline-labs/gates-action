@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseCheckPackYaml, type ShellCheckDefinition } from "../../src/core/check-pack";
-import { addressCheck } from "../../src/runner/check-address";
+import { addressCheck, addressedRun } from "../../src/runner/check-address";
 import { githubOidcSigner } from "../../src/runner/github-oidc";
 import { createSigningKey } from "../../src/core/attestation-sign";
 import { jwkThumbprintUri } from "../../src/core/attestation-credential";
@@ -67,6 +67,16 @@ describe("runner/check-address", () => {
     await refused(check(["shared/**"], { runtime: ["no-such-runtime"] }));
   });
 
+  // admits: boundary-io: git reads a path that starts with a quotation mark as quoted, and would hash another file in its place.
+  test("sees an edit to a file whose name is quoted", async () => {
+    write('"q"', "same\n");
+    write("q", "same\n");
+    commit();
+    git("update-index", "--assume-unchanged", '"q"');
+    write('"q"', "edited\n");
+    await expect(addressCheck(repo, check(["src/**"]))).rejects.toMatchObject({ code: "dirty_tree" });
+  });
+
   // admits: boundary-io: from a subdirectory git lists only the untracked files below it, so a dirty tree would look clean.
   test("refuses a subdirectory of the repository", async () => {
     write("stray.txt", "");
@@ -94,6 +104,9 @@ describe("runner/check-address", () => {
       '{ paths: ["src/**"], env_profile: { runtime: [bun], env_allowlist: [ACTIONS_ID_TOKEN_REQUEST_TOKEN] } }',
     ];
     for (const inputs of bad) expect(() => pack(inputs)).toThrow(expect.objectContaining({ code: "pack_invalid" }));
+    const token = "ACTIONS_ID_TOKEN_REQUEST_TOKEN";
+    expect(() => pack(`{ paths: ["src/**"], ${env} }`, `kind: shell\n    run: x\n    env_allowlist: [${token}]`)).toThrow("signing token");
+    expect(() => addressedRun({ ...check(["src/**"]), env_allowlist: [token] }, {})).toThrow("signing token");
     expect(() => pack(`{ paths: ["src/**"], ${env} }`, "kind: http-probe\n    url: https://example.com")).toThrow("only for shell");
   });
 });

@@ -132,6 +132,9 @@ describe("attested-ci/walking-skeleton", () => {
     ["untracked files switched off in git config", () => (git("config", "status.showUntrackedFiles", "no"), write("packages/base/extra.js", ""))],
     ["a file listed in .git/info/exclude", () => (appendFileSync(join(repo, ".git/info/exclude"), "extra.js\n"), write("packages/base/extra.js", ""))],
     ["a file hidden by an untracked .gitignore that also hides itself", () => (write("packages/base/.gitignore", "*\n"), write("packages/base/extra.js", ""))],
+    ["a file hidden by an ignore file in other letters", () => (write("packages/base/.GITIGNORE", "*\n"), write("packages/base/extra.js", ""))],
+    ["a file in a nested .git directory", () => write("packages/base/.git/extra.js", "")],
+    ["a file in a nested .git directory of a new directory", () => write("packages/new/.git/extra.js", "")],
     ["a commit replaced by git replace", () => {
       const [head, tree] = [git("rev-parse", "HEAD"), git("write-tree")];
       write(base, "export const value = 2;\n");
@@ -180,10 +183,12 @@ describe("attested-ci/walking-skeleton", () => {
   });
 
   // admits: integration: an ignored directory such as node_modules may carry its own .gitignore; refusing it would refuse every installed repository.
-  test("signs when a tracked rule already ignores the untracked .gitignore", async () => {
-    write(".gitignore", "node_modules/\n");
+  test("signs when a tracked rule already ignores the untracked files", async () => {
+    write(".gitignore", "node_modules/\nlogs/*\n");
     commit("ignore");
     write("node_modules/m/.gitignore", "*\n");
+    write("node_modules/m/.git/HEAD", "x\n");
+    write("logs/run.txt", "x\n");
     expect((await sign()).verdict).toBe("pass");
   });
 

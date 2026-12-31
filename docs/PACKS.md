@@ -146,7 +146,7 @@ A `shell` check can declare what it reads, so a [signed result](ARCHITECTURE.md#
 
 | Key | Meaning |
 |---|---|
-| `workspace_package` | A JavaScript or TypeScript workspace directory. Adds the package, every workspace package it reaches (aliases and `file:` or `link:` paths included), the root package's own workspace dependencies, the lockfile, root config files such as `tsconfig*.json` and `bunfig.toml`, and patches. |
+| `workspace_package` | A JavaScript or TypeScript workspace directory. Adds the package, every workspace package it reaches, local paths (`file:`, `link:`, `portal:`, `./x`), the root package's own dependencies, overrides and catalogs, the lockfile, root config files such as `tsconfig*.json` and `bunfig.toml`, and patches. A local or `workspace:` dependency that cannot be found is refused. |
 | `paths` | Globs over tracked files. A glob that matches nothing is refused. Use this for other languages, with their lockfile listed. |
 | `env_profile.runtime` | Required. Programs whose exact `--version` the result depends on. |
 | `env_profile.os_arch` | Refuse to sign on any other platform. |

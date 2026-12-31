@@ -1,7 +1,7 @@
 /** Signs `gate-attestation@3` records as compact ES256 JWS with a WebCrypto key. */
 
 import { jwkThumbprint, jwkThumbprintUri, OIDC_CREDENTIAL_KIND, type AttestationCredential } from "./attestation-credential";
-import { ATTESTATION_JWS_TYP, attestationClaims, type GateAttestationV3, type RunnerClass, type UnsignedGateAttestationV3 } from "./attestation-v3";
+import { ATTESTATION_JWS_TYP, ATTESTATION_MAX_CHARS, attestationClaims, type GateAttestationV3, type RunnerClass, type UnsignedGateAttestationV3 } from "./attestation-v3";
 import type { MandateProofRef } from "./attestation";
 import { base64UrlEncode, canonicalJson, utf8Encode } from "./canonical";
 import { GatesError } from "./errors";
@@ -90,7 +90,7 @@ export async function signAttestation(record: UnsignedGateAttestationV3, signer:
   const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, utf8Encode(signed));
   const jws = `${signed}.${base64UrlEncode(new Uint8Array(sig))}`;
   if (jws.length > MAX_JWS_LENGTH) throw new GatesError("signature_invalid", `The signature exceeds ${MAX_JWS_LENGTH} characters`);
-  return {
+  const signedRecord: GateAttestationV3 = {
     ...record,
     signature: {
       alg: "ES256",
@@ -99,4 +99,8 @@ export async function signAttestation(record: UnsignedGateAttestationV3, signer:
       ...(credential !== undefined ? { credential } : {}),
     },
   };
+  if (canonicalJson(signedRecord).length > ATTESTATION_MAX_CHARS) {
+    throw new GatesError("attestation_invalid", `The signed record exceeds ${ATTESTATION_MAX_CHARS} characters: make the check print less`);
+  }
+  return signedRecord;
 }

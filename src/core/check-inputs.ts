@@ -27,7 +27,7 @@ const RUNTIME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const OS_ARCH_RE = /^(?:linux|darwin|windows)-(?:x64|arm64)$/;
 /** With these a check could ask for an identity token itself, and sign whatever it liked. */
-const SIGNING_ENV_RE = /^ACTIONS_ID_TOKEN_REQUEST_/;
+export const SIGNING_ENV_RE = /^ACTIONS_ID_TOKEN_REQUEST_/i;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isInside = (path: string): boolean => !/[\\\0]/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");

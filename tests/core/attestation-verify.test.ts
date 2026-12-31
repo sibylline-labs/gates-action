@@ -128,7 +128,11 @@ describe("core/attestation-verify", () => {
     expect(await tier({}, passkey.trust({ repository: "acme/other" }))).toBe(UNTRUSTED);
     expect(await tier(scope("repo=acme/repo&pack=other@1&tier=tier-c"))).toBe(UNTRUSTED);
     expect(await tier(scope("repo=acme/repo&pack=fixture@1"))).toBe(UNTRUSTED);
+    for (const query of ["tier=tier-c", "repo=acme&pack=fixture@1&tier=tier-c", "repo=acme/repo&tier=tier-c", "repo=acme/repo&pack=fixture@1&tier=tier-c&branch=main"]) {
+      expect([query, await tier(scope(query))]).toEqual([query, UNTRUSTED]);
+    }
     expect(await tier({ scope: "mandate:work:admin?work_ref=github:acme/repo" })).toBe(UNTRUSTED);
+    expect(await tier({ scope: "mandate:ci:read?repo=acme/repo&pack=fixture@1&tier=tier-c" })).toBe(UNTRUSTED);
     expect(await tier({ lifetime: 8 * HOUR })).toBe("tier-c:local-delegated");
     expect(await tier({ lifetime: 8 * HOUR + 1 })).toBe(UNTRUSTED);
 
@@ -193,6 +197,8 @@ describe("core/attestation-verify", () => {
     expect(skip).toMatchObject({ action: "skip", attested_from: SHA, verified_tier: "tier-a:hermetic-sandbox" });
     expect(isAttestedSkip(skip)).toBe(true);
     expect(isAttestedSkip({ ...skip })).toBe(false);
+    expect(isAttestedSkip(v)).toBe(false);
+    expect(attestedSkip(skip as never, TARGET)).toEqual({ action: "run", reason: "signature_invalid" });
     for (const forged of [{ ...v }, structuredClone(v), JSON.parse(JSON.stringify(v))]) {
       expect(attestedSkip(forged, TARGET)).toEqual({ action: "run", reason: "signature_invalid" });
     }
@@ -241,6 +247,15 @@ describe("core/attestation-verify", () => {
     expect(await outcome(withJws(await sign({ ...claims, only_if: "x" })), issuer.trust)).toBe("tier-d signature_invalid");
     const crit = await es256Jws(issuer.key, { typ: ATTESTATION_JWS_TYP, kid: issuer.key.kid, crit: ["x"], x: 1 }, claims);
     expect(await outcome(withJws(crit), issuer.trust)).toBe("tier-d signature_invalid");
+  });
+
+  // admits: algorithmic: JSON escapes can grow output sixfold, so a record could be signed that every verifier then refuses.
+  test("never signs a record too long to verify, and does not repeat an unknown field's name", async () => {
+    const { signature: _signature, ...unsigned } = await record(issuer.signer());
+    const evidence = { ...unsigned.evidence, stdout: "\u0001".repeat(200_000) };
+    await expect(signAttestation({ ...unsigned, evidence }, issuer.signer())).rejects.toMatchObject({ code: "attestation_invalid" });
+    const res = await verifySignedAttestation({ ...(await record(issuer.signer())), "secret-name": 1 }, issuer.trust, { now: NOW });
+    expect(JSON.stringify(res)).not.toContain("secret-name");
   });
 
   // admits: boundary-io: a private JWK read from a file is untyped, and an error must not repeat it.

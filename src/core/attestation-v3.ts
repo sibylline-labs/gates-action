@@ -23,6 +23,8 @@ import { redact, redactDeep } from "./redact";
 export const GATE_ATTESTATION_V3_SCHEMA = "gate-attestation@3" as const;
 export const GATE_ATTESTATION_BUNDLE_V3_SCHEMA = "gate-attestation-bundle@3" as const;
 export const ATTESTATION_JWS_TYP = "gate-attestation+jws" as const;
+/** Longest canonical JSON a signed record may have. */
+export const ATTESTATION_MAX_CHARS = 1_048_576;
 export const RUNNER_CLASSES = ["tier-a:hermetic-sandbox", "tier-b:oidc-runner", "tier-c:local-delegated"] as const;
 export type RunnerClass = (typeof RUNNER_CLASSES)[number];
 
@@ -231,8 +233,8 @@ export type ParseAttestationV3Result =
 export async function parseAttestationV3(raw: unknown): Promise<ParseAttestationV3Result> {
   const invalid = (detail: string): ParseAttestationV3Result => ({ ok: false, code: "attestation_invalid", detail });
   if (!isRecord(raw)) return invalid("Expected an object");
-  const unknownKey = Object.keys(raw).find((key) => !ALLOWED_KEYS.has(key));
-  if (unknownKey !== undefined) return invalid(`Unknown field ${JSON.stringify(unknownKey)}`);
+  // The name is the sender's text, so it is not repeated.
+  if (Object.keys(raw).some((key) => !ALLOWED_KEYS.has(key))) return invalid("The record has an unknown field");
   const problem = shapeProblem(raw);
   if (problem !== null) return invalid(problem);
   const sig = raw.signature;

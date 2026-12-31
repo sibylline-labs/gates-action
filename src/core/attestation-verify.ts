@@ -8,13 +8,12 @@
 
 import type { MandateProofRef } from "./attestation";
 import { deriveProvenance, type AttestationTrust, type ProvenanceRefusal } from "./attestation-provenance";
-import { claimsMatchAttestation, ATTESTATION_JWS_TYP, parseAttestationV3, RUNNER_CLASSES, type GateAttestationV3, type RunnerClass } from "./attestation-v3";
+import { ATTESTATION_JWS_TYP, ATTESTATION_MAX_CHARS, claimsMatchAttestation, parseAttestationV3, RUNNER_CLASSES, type GateAttestationV3, type RunnerClass } from "./attestation-v3";
 import { canonicalJson } from "./canonical";
 import type { GatesErrorCode } from "./errors";
 import { parseCompactJws, verifyCompactEs256Jws } from "./mandate-crypto";
 import { CLOCK_SKEW_SECONDS } from "./oidc-verify";
 
-export const ATTESTATION_MAX_CHARS = 1_048_576;
 const DAY = 86_400;
 /** How old a record may be, whatever its own `expires_at` says. */
 export const ATTESTATION_MAX_AGE_SECONDS: Readonly<Record<RunnerClass, number>> = {
@@ -73,7 +72,8 @@ const CLAIM_KEYS: ReadonlySet<string> = new Set([
   "attestation_sha", "inputs_sha", "env_digest", "check_id", "verdict", "runner_class", "iat", "exp", "iss", "org_id",
   "mandate_chain_digest", "demeter_run_id",
 ]);
-const minted = new WeakSet<object>();
+const verifiedRecords = new WeakSet<object>();
+const skips = new WeakSet<object>();
 
 function deepFreeze<T>(value: T): T {
   if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
@@ -83,9 +83,9 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-function mint<T extends object>(value: T): T {
+function mint<T extends object>(registry: WeakSet<object>, value: T): T {
   deepFreeze(value);
-  minted.add(value);
+  registry.add(value);
   return value;
 }
 
@@ -135,7 +135,7 @@ async function verify(raw: unknown, trust: AttestationTrust, now: number): Promi
     iss: signer.iss,
     ...(mandate_proof !== undefined ? { mandate_proof } : {}),
   };
-  return { ok: true, verified: mint(verified as VerifiedSignedAttestation) };
+  return { ok: true, verified: mint(verifiedRecords, verified as VerifiedSignedAttestation) };
 }
 
 /** Verify an untrusted record against pinned keys. Every doubt is a refusal, never an exception. */
@@ -157,7 +157,7 @@ export async function verifySignedAttestation(
 /** Whether a verified record stands in for running `target` now. */
 export function attestedSkip(verified: VerifiedSignedAttestation, target: AttestationTarget): AttestedSkip | AttestedRun {
   const run = (reason: AttestedRun["reason"]): AttestedRun => ({ action: "run", reason });
-  if (!minted.has(verified)) return run("signature_invalid");
+  if (!verifiedRecords.has(verified)) return run("signature_invalid");
   const { attestation, verified_tier } = verified;
   if (attestation.check_id !== target.check_id || attestation.pack !== target.pack) return run("check_mismatch");
   if (attestation.inputs_sha !== target.inputs_sha) return run("inputs_sha_mismatch");
@@ -167,10 +167,10 @@ export function attestedSkip(verified: VerifiedSignedAttestation, target: Attest
   if (RUNNER_CLASSES.indexOf(verified_tier) > floor) return run("tier_too_low");
   if (attestation.verdict !== "pass") return run("verdict_not_pass");
   const skip = { action: "skip" as const, attested_from: attestation.subject_sha, attestation_sha: attestation.attestation_sha, verified_tier };
-  return mint(skip as AttestedSkip);
+  return mint(skips, skip as AttestedSkip);
 }
 
 /** Whether a decision is a skip made by `attestedSkip`. Code that acts on a skip must ask this, not read `action`. */
 export function isAttestedSkip(decision: unknown): decision is AttestedSkip {
-  return typeof decision === "object" && decision !== null && minted.has(decision) && (decision as { action?: unknown }).action === "skip";
+  return typeof decision === "object" && decision !== null && skips.has(decision);
 }
