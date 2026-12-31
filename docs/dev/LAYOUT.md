@@ -75,5 +75,5 @@ gates-action/
 │       ├── format.ts                   # Text, JSON, GitHub summary & annotation formatters
 │       └── main.ts                     # eval, packs, verify-attestation router
 └── tests/                              # Unit, pack, integration, and bare-Node smoke tests
-    └── attested-ci/                    # Signed-skip prototype, test-only fakes & host probes
+    └── attested-ci/                    # Signed-skip prototype & test-only fakes
 ```
