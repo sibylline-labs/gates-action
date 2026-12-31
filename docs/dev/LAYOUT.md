@@ -37,6 +37,14 @@ gates-action/
 │   │   └── redact.ts                   # Linear-time idempotent multi-class secret redactor
 │   ├── packs/                          # Plane 2: built-in packs & pack loader
 │   │   ├── index.ts                    # Built-in pack registry & YAML/JSON file loader
+│   │   ├── dst-coverage/               # dst-coverage@1 obligation-vs-attestation cross-check
+│   │   │   ├── coverage.ts             # obligations-covered check
+│   │   │   ├── index.ts                # dst-coverage@1 definition & dispatch
+│   │   │   └── input.ts                # bounded JSON loaders for obligations & attestation
+│   │   ├── security-surface/           # security-surface@1 static CI workflow checks
+│   │   │   ├── ci-checks.ts            # ci-unreviewed-tag-deploy & ci-unprotected-secret-workflow
+│   │   │   ├── index.ts                # security-surface@1 definition & dispatch
+│   │   │   └── workflows.ts            # .github/workflows YAML fact extraction
 │   │   └── launch-readiness/           # Flagship launch-readiness@1 pack
 │   │       ├── clean-room.ts           # npm pack + stripped-env isolated install & smoke runner
 │   │       ├── cli-doc-parser.ts       # Fenced shell CLI invocation parser
