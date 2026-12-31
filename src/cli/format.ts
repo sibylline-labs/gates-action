@@ -3,6 +3,7 @@
  * formatters, and Linear Reviews `linear:extension` v1 PR comment renderers.
  */
 
+import { HOSTED_HELP_TEXT } from "./args-hosted";
 import type { GateAttestationBundle } from "../core/attestation";
 import type { CheckPackV1 } from "../core/check-pack";
 import { GatesError, toSafeErrorSummary } from "../core/errors";
@@ -65,6 +66,7 @@ Options:
   --sign-key <file|ephemeral>  Sign shell checks with inputs; --out then holds gate-attestation-bundle@3
   --sign-proof <file>          mandate-proof@1 delegating to the key (default: GitHub Actions OIDC)
   --sign-tier <tier-b|tier-c>  Tier the Mandate grants (default: tier-c)
+${HOSTED_HELP_TEXT}
   --help, -h                   Show eval help`;
 
 export const PACKS_HELP_TEXT = `Usage: gates packs [--json] [--help]

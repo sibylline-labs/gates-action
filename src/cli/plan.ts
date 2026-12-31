@@ -3,6 +3,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { planGates, type GatesPlan, type PlannedCheck } from "../runner/plan";
+import { HOSTED_HELP_TEXT, hostedOptions } from "./args-hosted";
 import type { PlanCliArgs } from "./args-plan";
 import type { CliIo } from "./main";
 
@@ -16,6 +17,7 @@ Options:
   --base <ref>                 Git base ref: its policy and trusted signers judge the change
   --head <ref>                 Git head ref (default: HEAD)
   --skip-attested <path>       Signed gate-attestation@3 records: a file or a directory
+${HOSTED_HELP_TEXT}
   --check <id>                 Filter to specific check ID(s) (repeatable)
   --file <path>                Explicit changed file path for rule matching (repeatable)
   --label <name>               Pull request label(s), comma-separated or repeatable
@@ -65,13 +67,15 @@ function summary(plan: GatesPlan): string {
 export async function runPlan(args: PlanCliArgs, io: CliIo, cwd: string, env: Readonly<Record<string, string | undefined>>): Promise<number> {
   let policyPath = args.policyPath;
   if (policyPath === undefined && args.packs.length === 0 && existsSync(resolve(args.cwd, "gates.yaml"))) policyPath = "gates.yaml";
-  const { cwd: repo, packs, checks, files, format, explain, githubOutput, githubStepSummary, command: _c, help: _h, policyPath: _p, ...rest } = args;
+  const { cwd: repo, packs, checks, files, format, explain, githubOutput, githubStepSummary, command: _c, help: _h, policyPath: _p, apiUrl, token, tokenEnv, requireCache, ...rest } = args;
+  const hosted = hostedOptions(args, env);
   const plan = await planGates({
     ...rest,
     cwd: repo,
     packs,
     checkFilter: checks,
     env,
+    ...(hosted !== undefined ? { hosted } : {}),
     ...(files !== undefined ? { changedFiles: files } : {}),
     ...(policyPath !== undefined ? { policyPath } : {}),
   });

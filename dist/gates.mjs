@@ -60,9 +60,9 @@ var require_identity = __commonJS(function(exports) {
 // node_modules/yaml/dist/visit.js
 var require_visit = __commonJS(function(exports) {
   var identity = require_identity();
-  var BREAK = Symbol("break visit");
-  var SKIP = Symbol("skip children");
-  var REMOVE = Symbol("remove node");
+  var BREAK = /* @__PURE__ */ Symbol("break visit");
+  var SKIP = /* @__PURE__ */ Symbol("skip children");
+  var REMOVE = /* @__PURE__ */ Symbol("remove node");
   function visit(node, visitor) {
     const visitor_ = initVisitor(visitor);
     if (identity.isDocument(node)) {
@@ -731,7 +731,7 @@ var require_createNode = __commonJS(function(exports) {
           ref.node = node;
         return node;
       }
-      tagObj = value instanceof Map ? schema[identity.MAP] : (Symbol.iterator in Object(value)) ? schema[identity.SEQ] : schema[identity.MAP];
+      tagObj = value instanceof Map ? schema[identity.MAP] : Symbol.iterator in Object(value) ? schema[identity.SEQ] : schema[identity.MAP];
     }
     if (onTagObj) {
       onTagObj(tagObj);
@@ -5154,7 +5154,7 @@ var require_cst_scalar = __commonJS(function(exports) {
 
 // node_modules/yaml/dist/parse/cst-stringify.js
 var require_cst_stringify = __commonJS(function(exports) {
-  var stringify = (cst) => ("type" in cst) ? stringifyToken(cst) : stringifyItem(cst);
+  var stringify = (cst) => "type" in cst ? stringifyToken(cst) : stringifyItem(cst);
   function stringifyToken(token) {
     switch (token.type) {
       case "block-scalar": {
@@ -5212,9 +5212,9 @@ var require_cst_stringify = __commonJS(function(exports) {
 
 // node_modules/yaml/dist/parse/cst-visit.js
 var require_cst_visit = __commonJS(function(exports) {
-  var BREAK = Symbol("break visit");
-  var SKIP = Symbol("skip children");
-  var REMOVE = Symbol("remove item");
+  var BREAK = /* @__PURE__ */ Symbol("break visit");
+  var SKIP = /* @__PURE__ */ Symbol("skip children");
+  var REMOVE = /* @__PURE__ */ Symbol("remove item");
   function visit(cst, visitor) {
     if ("type" in cst && cst.type === "document")
       cst = { start: cst.start, value: cst.value };
@@ -5278,7 +5278,7 @@ var require_cst = __commonJS(function(exports) {
   var DOCUMENT = "\x02";
   var FLOW_END = "\x18";
   var SCALAR = "\x1F";
-  var isCollection = (token) => !!token && ("items" in token);
+  var isCollection = (token) => !!token && "items" in token;
   var isScalar = (token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar");
   function prettyToken(token) {
     switch (token) {
@@ -10189,7 +10189,7 @@ var mix = (h) => {
 var combine = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
 
 // node_modules/effect/dist/internal/predicate.js
-var hasProperty = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && (property in self);
+var hasProperty = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
 
 // node_modules/effect/dist/Hash.js
 var symbol = "~effect/Hash";
@@ -11454,19 +11454,6 @@ var headUnsafe = (self) => {
   if (result.done)
     throw new Error("headUnsafe: empty iterable");
   return result.value;
-};
-var constEmpty = {
-  [Symbol.iterator]() {
-    return constEmptyIterator;
-  }
-};
-var constEmptyIterator = {
-  next() {
-    return {
-      done: true,
-      value: undefined
-    };
-  }
 };
 
 // node_modules/effect/dist/Array.js
@@ -14922,7 +14909,7 @@ function findMessage(issue) {
     return;
   if (issue._tag === "Encoding")
     return findMessage(issue.issue);
-  const annotations = issue._tag === "Filter" ? issue.filter.annotations : ("annotations" in issue) ? issue.annotations : issue.ast.annotations;
+  const annotations = issue._tag === "Filter" ? issue.filter.annotations : "annotations" in issue ? issue.annotations : issue.ast.annotations;
   const message = annotations?.[issue._tag === "MissingKey" ? "messageMissingKey" : issue._tag === "UnexpectedKey" ? "messageUnexpectedKey" : "message"];
   if (typeof message === "string")
     return message;
@@ -15717,7 +15704,7 @@ var Objects = class extends ASTNodeImpl {
         for (let index = 0;index < props.length; index++) {
           const property = props[index];
           const name = property.name;
-          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : (name in record);
+          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record;
           const value = hasKey ? record[name] : missing;
           const exit = property.parser(value, options);
           if (!effectIsExit(exit)) {
@@ -15781,7 +15768,7 @@ function stepProperty(s, p, exit) {
 }
 var parsePropertiesOptions = {
   onItem(s, p) {
-    if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : (p.name in s.input))) {
+    if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : p.name in s.input)) {
       return p.parser(missing, s.options);
     }
     const value = s.input[p.name];
@@ -15917,7 +15904,7 @@ var emptyCandidates = /* @__PURE__ */ Object.freeze([]);
 var getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
 var objectPrototypeKeys = /* @__PURE__ */ new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
 var requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
-var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || (key in input) && !requiresOwnProperty(key);
+var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
 function getCandidateIndex(types) {
   let index = candidateIndexCache.get(types);
   if (index)
@@ -22799,16 +22786,180 @@ async function attestCheck(options) {
   return signAttestation(record, signer);
 }
 
+// src/core/attestation-hosted.ts
+var HOSTED_CONTRACT = "gates-attestations/v1";
+var HOSTED_TARGETS_MAX = 100;
+var REASON_RE = /^[a-z_]{1,64}$/;
+var isRecord20 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function hostedEndpoint(apiUrl, suffix) {
+  let url;
+  try {
+    url = new URL(apiUrl);
+  } catch {
+    return { error: "Malformed --api-url" };
+  }
+  if (url.username !== "" || url.password !== "")
+    return { error: "--api-url must not embed credentials" };
+  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    return { error: `Refusing insecure --api-url protocol "${url.protocol}" (use https:// or loopback)` };
+  }
+  const base = url.pathname.replace(/\/+$/, "").replace(/\/v1\/gates\/attestations$/, "");
+  url.pathname = `${base}/v1/gates/attestations${suffix}`;
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+function parseLookupReply(raw, targets) {
+  if (!isRecord20(raw) || raw.contract !== HOSTED_CONTRACT || !Array.isArray(raw.results) || raw.results.length !== targets.length)
+    return null;
+  const results = [];
+  for (const [i, item] of raw.results.entries()) {
+    if (!isRecord20(item) || item.check_id !== targets[i].check_id)
+      return null;
+    if (item.status === "hit" && isRecord20(item.attestation))
+      results.push({ status: "hit", attestation: item.attestation });
+    else if (item.status === "miss" && typeof item.reason === "string" && REASON_RE.test(item.reason)) {
+      results.push({ status: "miss", reason: item.reason });
+    } else
+      return null;
+  }
+  return results;
+}
+
+// src/runner/hosted-io.ts
+var TIMEOUT_MS = 1e4;
+var LOOKUP_REPLY_MAX_BYTES = 16 * 1024 * 1024;
+var SMALL_REPLY_MAX_BYTES = 64 * 1024;
+var UPLOAD_CHUNK_MAX_BYTES = 200 * 1024;
+var CODE_RE = /^[a-z0-9_]{1,64}$/;
+var fail8 = (detail) => ({ ok: false, detail });
+function errorCode(body) {
+  try {
+    const data = JSON.parse(body);
+    return typeof data?.code === "string" && CODE_RE.test(data.code) ? `, ${data.code}` : "";
+  } catch {
+    return "";
+  }
+}
+function exchangeJson({ url, token, body, timeoutMs, maxBytes }) {
+  const exchange = HeraHttp.requestBytes({
+    url,
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      accept: "application/json, application/problem+json",
+      ...token !== undefined ? { authorization: `Bearer ${token}` } : {},
+      ...body !== undefined ? { "content-type": "application/json" } : {}
+    },
+    ...body !== undefined ? { body } : {},
+    redirect: "refuse",
+    timeoutMs,
+    maxBytes
+  }).pipe(map4((res) => {
+    try {
+      return { ok: true, value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(res.bytes)) };
+    } catch {
+      return fail8(`malformed reply (HTTP ${res.status})`);
+    }
+  }), catch_2((error) => {
+    const { status } = error;
+    const reason = error._tag === "HeraHttpError" ? error.reason : undefined;
+    if (reason === "RedirectRefused")
+      return succeed5(fail8(`refused a redirect (HTTP ${status})`));
+    if (reason === "Timeout")
+      return succeed5(fail8("timed out"));
+    if (status !== undefined) {
+      const text = error._tag === "HeraHttpError" ? error.body ?? "" : "";
+      return succeed5(fail8(`HTTP ${status}${errorCode(text)}`));
+    }
+    return succeed5(fail8(reason === "PayloadTooLarge" ? "reply over the size limit" : "network error"));
+  }));
+  return runPromise2(exchange).catch(() => fail8("request could not be sent"));
+}
+function endpointOrThrow(apiUrl, suffix) {
+  const endpoint = hostedEndpoint(apiUrl, suffix);
+  if (typeof endpoint !== "string")
+    throw new GatesError("http_url_invalid", endpoint.error);
+  return endpoint;
+}
+function assertHostedUrl(hosted) {
+  endpointOrThrow(hosted.apiUrl, "");
+}
+async function lookupAttestations(hosted, targets) {
+  const url = endpointOrThrow(hosted.apiUrl, "/lookup");
+  const results = [];
+  for (let at = 0;at < targets.length; at += HOSTED_TARGETS_MAX) {
+    const chunk = targets.slice(at, at + HOSTED_TARGETS_MAX);
+    const reply = await exchangeJson({
+      url,
+      token: hosted.token,
+      body: JSON.stringify({ targets: chunk }),
+      timeoutMs: hosted.timeoutMs ?? TIMEOUT_MS,
+      maxBytes: LOOKUP_REPLY_MAX_BYTES
+    });
+    if (!reply.ok)
+      return reply;
+    const parsed = parseLookupReply(reply.value, chunk);
+    if (parsed === null)
+      return fail8("reply does not follow gates-attestations/v1");
+    results.push(...parsed);
+  }
+  return { ok: true, value: results };
+}
+async function uploadAttestations(hosted, records) {
+  const url = endpointOrThrow(hosted.apiUrl, "");
+  const chunks = [];
+  let size = 0;
+  for (const record of records) {
+    const bytes = new TextEncoder().encode(JSON.stringify(record)).byteLength;
+    const last = chunks.at(-1);
+    if (last === undefined || last.length >= HOSTED_TARGETS_MAX || size + bytes > UPLOAD_CHUNK_MAX_BYTES) {
+      chunks.push([record]);
+      size = bytes;
+    } else {
+      last.push(record);
+      size += bytes;
+    }
+  }
+  const failures = [];
+  for (const chunk of chunks) {
+    const reply = await exchangeJson({
+      url,
+      token: hosted.token,
+      body: JSON.stringify(await buildAttestationBundleV3(chunk)),
+      timeoutMs: hosted.timeoutMs ?? TIMEOUT_MS,
+      maxBytes: SMALL_REPLY_MAX_BYTES
+    });
+    if (!reply.ok)
+      failures.push(`attestation_upload_failed: ${chunk.length} record(s) not stored (${reply.detail})`);
+  }
+  return failures;
+}
+async function fetchJwks(url, timeoutMs = TIMEOUT_MS) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return fail8("malformed jwks_url");
+  }
+  const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback))
+    return fail8("jwks_url must be https");
+  if (parsed.username !== "" || parsed.password !== "")
+    return fail8("jwks_url must not embed credentials");
+  return exchangeJson({ url: parsed.toString(), timeoutMs, maxBytes: SMALL_REPLY_MAX_BYTES });
+}
+
 // src/runner/mandate-check.ts
 import { existsSync as existsSync10, readFileSync as readFileSync9 } from "node:fs";
 import { resolve as resolve10 } from "node:path";
 
 // src/runner/pinned-mandate.ts
-var isRecord20 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord21 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var rejected = (detail) => ({ ok: false, code: "mandate_verification_failed", detail });
 async function verifyPinnedMandate(doc, pins, terms, ctx) {
-  if (isRecord20(doc) && doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
-    const enrolledRootKeys = isRecord20(pins.jwks) && Array.isArray(pins.jwks.keys) ? pins.jwks.keys : [];
+  if (isRecord21(doc) && doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
+    const enrolledRootKeys = isRecord21(pins.jwks) && Array.isArray(pins.jwks.keys) ? pins.jwks.keys : [];
     const now = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
     const res = await verifyMandateOfflineProof(doc, { ...terms, enrolledRootKeys, ...now !== undefined && Number.isFinite(now) ? { now } : {} });
     if (!res.ok)
@@ -22830,7 +22981,7 @@ async function verifyPinnedMandate(doc, pins, terms, ctx) {
   return {
     ok: true,
     proof: { kind: "mandate-stamp@1", chain_digest: stamp.chain_digest, scope: stamp.scope, kid: stamp.kid, ...stamp.iss !== undefined ? { issuer: stamp.iss } : {} },
-    delegated: isRecord20(doc) && doc.id !== doc.root_id
+    delegated: isRecord21(doc) && doc.id !== doc.root_id
   };
 }
 
@@ -22956,27 +23107,27 @@ var SHA256_RE3 = /^[0-9a-f]{64}$/;
 var VERDICTS = new Set(["PASS", "AMENDED", "BLOCKING", "SKIPPED"]);
 var RECEIPT_SCHEMAS = new Set(["gate-receipt@v1", "gate-receipt@v2", "gate-receipt@v3"]);
 var MEDIA_KINDS = new Set(["screenshot", "video"]);
-var isRecord21 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord22 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseGateReceipt(raw, meta) {
-  if (!isRecord21(raw) || typeof raw.schema !== "string" || !RECEIPT_SCHEMAS.has(raw.schema)) {
+  if (!isRecord22(raw) || typeof raw.schema !== "string" || !RECEIPT_SCHEMAS.has(raw.schema)) {
     return { error: "Expected gate-receipt@v1, gate-receipt@v2, or gate-receipt@v3" };
   }
   const source = meta?.source ?? "file";
   if (raw.mandate !== undefined && (raw.schema !== "gate-receipt@v3" || source === "marker")) {
     return { error: "Forged mandate stamp on non-v3 or marker receipt", forgedMandate: true };
   }
-  if (typeof raw.gate !== "string" || !GATE_NAME_RE.test(raw.gate) || typeof raw.issue !== "string" || !ISSUE_KEY_RE.test(raw.issue) || typeof raw.verdict !== "string" || !VERDICTS.has(raw.verdict) || typeof raw.actor !== "string" || raw.actor.length === 0 || typeof raw.recorded_at !== "string" || raw.recorded_at.length === 0 || !isRecord21(raw.artifact) || typeof raw.artifact.sha256 !== "string" || !SHA256_RE3.test(raw.artifact.sha256) || !Array.isArray(raw.evidence)) {
+  if (typeof raw.gate !== "string" || !GATE_NAME_RE.test(raw.gate) || typeof raw.issue !== "string" || !ISSUE_KEY_RE.test(raw.issue) || typeof raw.verdict !== "string" || !VERDICTS.has(raw.verdict) || typeof raw.actor !== "string" || raw.actor.length === 0 || typeof raw.recorded_at !== "string" || raw.recorded_at.length === 0 || !isRecord22(raw.artifact) || typeof raw.artifact.sha256 !== "string" || !SHA256_RE3.test(raw.artifact.sha256) || !Array.isArray(raw.evidence)) {
     return { error: "Malformed gate-receipt fields" };
   }
   let artifact_copy;
   if (raw.artifact.copy !== undefined) {
     const c = raw.artifact.copy;
-    if (!isRecord21(c) || c.encoding !== "gzip+base64" || typeof c.content !== "string" || typeof c.bytes !== "number" || !Number.isSafeInteger(c.bytes) || c.bytes < 0 || c.bytes > ARTIFACT_COPY_MAX_BYTES) {
+    if (!isRecord22(c) || c.encoding !== "gzip+base64" || typeof c.content !== "string" || typeof c.bytes !== "number" || !Number.isSafeInteger(c.bytes) || c.bytes < 0 || c.bytes > ARTIFACT_COPY_MAX_BYTES) {
       return { error: "Malformed artifact.copy" };
     }
     artifact_copy = { encoding: "gzip+base64", content: c.content, bytes: c.bytes };
   }
-  const mandate = isRecord21(raw.mandate) ? raw.mandate : undefined;
+  const mandate = isRecord22(raw.mandate) ? raw.mandate : undefined;
   const legacy_receipt = {
     issue: raw.issue,
     ...typeof raw.user_impact === "string" && ["U0", "U1", "U2", "U3"].includes(raw.user_impact) ? { user_impact: raw.user_impact } : {},
@@ -22996,7 +23147,7 @@ function parseGateReceipt(raw, meta) {
     evidence: raw.evidence,
     ...typeof raw.authorized === "string" && raw.authorized.length > 0 ? { authorized: raw.authorized } : {},
     ...typeof raw.reason === "string" && raw.reason.length > 0 ? { reason: raw.reason } : {},
-    has_doctrine: isRecord21(raw.doctrine),
+    has_doctrine: isRecord22(raw.doctrine),
     ...mandate !== undefined ? { mandate } : {},
     ...typeof meta?.record_sha256 === "string" && SHA256_RE3.test(meta.record_sha256) ? { record_sha256: meta.record_sha256 } : {},
     ...typeof meta?.comment_id === "string" && meta.comment_id.length > 0 ? { comment_id: meta.comment_id } : {},
@@ -23004,7 +23155,7 @@ function parseGateReceipt(raw, meta) {
   };
 }
 function parseReceiptCollection(raw, opts) {
-  if (isRecord21(raw) && raw.contract_version === GATES_CONTRACT_V1 && Array.isArray(raw.receipts) && typeof raw.issue === "string") {
+  if (isRecord22(raw) && raw.contract_version === GATES_CONTRACT_V1 && Array.isArray(raw.receipts) && typeof raw.issue === "string") {
     if (opts?.expectedIssue !== undefined && raw.issue !== opts.expectedIssue) {
       return { error: `Receipt store answered issue "${raw.issue}" instead of requested "${opts.expectedIssue}"` };
     }
@@ -23013,7 +23164,7 @@ function parseReceiptCollection(raw, opts) {
     const receipts = [];
     let invalidCount = typeof raw.invalid === "number" && Number.isInteger(raw.invalid) && raw.invalid >= 0 ? raw.invalid : 0;
     for (const item of raw.receipts) {
-      if (!isRecord21(item) || item.payload === undefined) {
+      if (!isRecord22(item) || item.payload === undefined) {
         invalidCount += 1;
         continue;
       }
@@ -23039,13 +23190,13 @@ function parseReceiptCollection(raw, opts) {
   const receipts = [];
   let invalidCount = 0;
   for (const item of items) {
-    const target = isRecord21(item) && isRecord21(item.payload) ? item.payload : item;
-    const src = isRecord21(item) && item.source === "marker" ? "marker" : isRecord21(item) && typeof item.source === "string" && item.source.length > 0 && item.source !== "file" ? "store" : "file";
+    const target = isRecord22(item) && isRecord22(item.payload) ? item.payload : item;
+    const src = isRecord22(item) && item.source === "marker" ? "marker" : isRecord22(item) && typeof item.source === "string" && item.source.length > 0 && item.source !== "file" ? "store" : "file";
     const parsed = parseGateReceipt(target, {
       source: src,
-      ...isRecord21(item) && typeof item.created_at === "string" ? { created_at: item.created_at } : {},
-      ...isRecord21(item) && (typeof item.record_sha256 === "string" || item.record_sha256 === null) ? { record_sha256: item.record_sha256 } : {},
-      ...isRecord21(item) && typeof item.comment_id === "string" ? { comment_id: item.comment_id } : {}
+      ...isRecord22(item) && typeof item.created_at === "string" ? { created_at: item.created_at } : {},
+      ...isRecord22(item) && (typeof item.record_sha256 === "string" || item.record_sha256 === null) ? { record_sha256: item.record_sha256 } : {},
+      ...isRecord22(item) && typeof item.comment_id === "string" ? { comment_id: item.comment_id } : {}
     });
     if ("error" in parsed)
       invalidCount += 1;
@@ -23074,7 +23225,7 @@ async function verifyReceiptEvidenceDigests(receipt) {
         return { ok: false, detail: `evidence[${i}] must be a string in gate-receipt@v1` };
       continue;
     }
-    if (!isRecord21(item) || typeof item.kind !== "string")
+    if (!isRecord22(item) || typeof item.kind !== "string")
       return { ok: false, detail: `evidence[${i}] is malformed` };
     if (MEDIA_KINDS.has(item.kind)) {
       if (typeof item.asset_url !== "string" || !item.asset_url.startsWith("https://") || typeof item.sha256 !== "string" || !SHA256_RE3.test(item.sha256) || typeof item.bytes !== "number" || !Number.isSafeInteger(item.bytes) || item.bytes < 0) {
@@ -23083,7 +23234,7 @@ async function verifyReceiptEvidenceDigests(receipt) {
       continue;
     }
     if (item.kind === "review-report") {
-      if (!isRecord21(item.report) || item.report.verdict !== undefined || typeof item.sha256 !== "string" || !SHA256_RE3.test(item.sha256)) {
+      if (!isRecord22(item.report) || item.report.verdict !== undefined || typeof item.sha256 !== "string" || !SHA256_RE3.test(item.sha256)) {
         return { ok: false, detail: `evidence[${i}] (review-report) has invalid digest or report` };
       }
       continue;
@@ -23152,7 +23303,7 @@ import { gunzipSync } from "node:zlib";
 var DEFAULT_STORE_TIMEOUT_MS = 20000;
 var EVENT_FILE_MAX_BYTES = 256 * 1024;
 var REFUSAL_BODY_MAX_BYTES = 64 * 1024;
-var isRecord22 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord23 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function isLoopbackHost2(hostname) {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
 }
@@ -23183,10 +23334,10 @@ function extractIssueFromGithubEvent(eventPath) {
     if (!st.isFile() || st.size > EVENT_FILE_MAX_BYTES)
       return null;
     const raw = JSON.parse(readFileSync10(eventPath, "utf8"));
-    if (!isRecord22(raw) || !isRecord22(raw.pull_request))
+    if (!isRecord23(raw) || !isRecord23(raw.pull_request))
       return null;
     const pr = raw.pull_request;
-    const ref = isRecord22(pr.head) && typeof pr.head.ref === "string" ? pr.head.ref : undefined;
+    const ref = isRecord23(pr.head) && typeof pr.head.ref === "string" ? pr.head.ref : undefined;
     const title = typeof pr.title === "string" ? pr.title : undefined;
     return extractIssueKeyFromText(ref, title).key;
   } catch {
@@ -23246,7 +23397,7 @@ function refusedRead(status, body) {
   if (new TextEncoder().encode(body).byteLength <= REFUSAL_BODY_MAX_BYTES) {
     try {
       const data = JSON.parse(body);
-      if (isRecord22(data) && typeof data.code === "string" && data.code.length > 0)
+      if (isRecord23(data) && typeof data.code === "string" && data.code.length > 0)
         errCode = data.code;
     } catch {}
   }
@@ -23339,7 +23490,7 @@ async function verifyArtifactCopy(receipt) {
 }
 
 // src/runner/receipt-check.ts
-function fail8(code, summary, message = summary, details) {
+function fail9(code, summary, message = summary, details) {
   return {
     verdict: "fail",
     evidence: {
@@ -23389,15 +23540,15 @@ function resolveSource(check, ctx) {
 async function runReceiptVerifyCheck(check, ctx) {
   const issue = resolveIssueKey(check, ctx);
   if (issue === null) {
-    return fail8("receipt_issue_missing", `Could not resolve an issue key for receipt:${check.gate}`, "Supply --issue, policy issue, PR branch/title key, or git branch key", { gate: check.gate });
+    return fail9("receipt_issue_missing", `Could not resolve an issue key for receipt:${check.gate}`, "Supply --issue, policy issue, PR branch/title key, or git branch key", { gate: check.gate });
   }
   const source = resolveSource(check, ctx);
   if ("error" in source)
-    return fail8(source.code, source.error, source.error, { gate: check.gate, issue });
+    return fail9(source.code, source.error, source.error, { gate: check.gate, issue });
   const cache = ctx.receiptCache ?? new Map;
   const loaded = source.kind === "file" ? loadLocalReceipts(source.path, cache) : await loadRemoteReceipts(source.storeUrl, issue, check, ctx, cache);
   if (!loaded.ok)
-    return fail8(loaded.code, loaded.detail, loaded.detail, { gate: check.gate, issue });
+    return fail9(loaded.code, loaded.detail, loaded.detail, { gate: check.gate, issue });
   const outcome = await evaluateStoredReceipt(loaded.collection, {
     gate: check.gate,
     issue,
@@ -23405,10 +23556,10 @@ async function runReceiptVerifyCheck(check, ctx) {
     ...check.require_human_grant !== undefined ? { requireHumanGrant: check.require_human_grant } : {}
   });
   if (!outcome.ok)
-    return fail8(outcome.code, outcome.summary, outcome.detail, { gate: check.gate, issue });
+    return fail9(outcome.code, outcome.summary, outcome.detail, { gate: check.gate, issue });
   const copyErr = await verifyArtifactCopy(outcome.receipt);
   if (copyErr !== null) {
-    return fail8("receipt_tampered", `Receipt ${check.gate} on ${issue} failed artifact copy verification`, copyErr, {
+    return fail9("receipt_tampered", `Receipt ${check.gate} on ${issue} failed artifact copy verification`, copyErr, {
       gate: check.gate,
       issue
     });
@@ -23418,7 +23569,7 @@ async function runReceiptVerifyCheck(check, ctx) {
   if (jwksPath !== undefined && outcome.receipt.mandate !== undefined) {
     const jwks = readTrustFile(jwksPath, ctx);
     if (!jwks.ok)
-      return fail8("mandate_verification_failed", jwks.error, jwks.error, { gate: check.gate, issue });
+      return fail9("mandate_verification_failed", jwks.error, jwks.error, { gate: check.gate, issue });
     const expectedOrgId = check.expected_org_id ?? ctx.receiptDefaults?.expected_org_id;
     const expectedIssuer = check.expected_issuer ?? ctx.receiptDefaults?.expected_issuer;
     const stampCheck = await verifyMandateStamp(outcome.receipt.mandate, jwks.data, {
@@ -23426,7 +23577,7 @@ async function runReceiptVerifyCheck(check, ctx) {
       ...expectedIssuer !== undefined ? { expectedIssuer } : {}
     });
     if (!stampCheck.verified) {
-      return fail8("mandate_verification_failed", `Receipt MandateStamp rejected (${stampCheck.reason})`, `Stamp verification failed: ${stampCheck.reason}`, { gate: check.gate, issue });
+      return fail9("mandate_verification_failed", `Receipt MandateStamp rejected (${stampCheck.reason})`, `Stamp verification failed: ${stampCheck.reason}`, { gate: check.gate, issue });
     }
     mandateProof = {
       kind: "mandate-stamp@1",
@@ -23463,7 +23614,7 @@ async function runReceiptVerifyCheck(check, ctx) {
 // src/runner/waiver-proof.ts
 import { existsSync as existsSync12, readFileSync as readFileSync11 } from "node:fs";
 import { resolve as resolve12 } from "node:path";
-var isRecord23 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord24 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function workRefs(ctx) {
   const pull = /^refs\/pull\/([1-9][0-9]*)\//.exec(ctx.env.GITHUB_REF ?? "")?.[1];
   const repo = ctx.env.GITHUB_REPOSITORY;
@@ -23496,7 +23647,7 @@ function baseKeys(ctx) {
     return;
   try {
     const doc = JSON.parse(text);
-    return isRecord23(doc) && Array.isArray(doc.keys) ? { keys: doc.keys } : undefined;
+    return isRecord24(doc) && Array.isArray(doc.keys) ? { keys: doc.keys } : undefined;
   } catch {
     return;
   }
@@ -23549,10 +23700,10 @@ async function runMonotoneCheck(deltas, waiverProofPath, ctx) {
 import { resolve as resolve13 } from "node:path";
 
 // src/core/attestation-trust.ts
-var isRecord24 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord25 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isText = (v) => typeof v === "string" && v.length > 0;
 var SHAPES = {
-  issuer: ["iss", "jwks"],
+  issuer: ["iss", "jwks", "jwks_url"],
   oidc: ["iss", "jwks", "workflows"],
   mandate: ["repository", "enrolledRootKeys", "adminRootKeys", "expectedRpId", "expectedOrigin"]
 };
@@ -23560,12 +23711,12 @@ function parseAttestationTrust(raw) {
   const refuse = (detail) => {
     throw new GatesError("trust_invalid", `attestation_trust ${detail}`);
   };
-  if (!isRecord24(raw))
+  if (!isRecord25(raw))
     return refuse("must be a JSON object");
   const { org_id, revoked = [], ...parts } = raw;
   for (const [name, part] of Object.entries(parts)) {
     const keys = Object.hasOwn(SHAPES, name) ? SHAPES[name] : refuse(`has an unknown key ${JSON.stringify(name)}`);
-    if (!isRecord24(part) || Object.keys(part).some((key) => !keys.includes(key)))
+    if (!isRecord25(part) || Object.keys(part).some((key) => !keys.includes(key)))
       refuse(`.${name} may hold only ${keys.join(", ")}`);
   }
   if (org_id !== undefined && !isText(org_id))
@@ -23575,8 +23726,11 @@ function parseAttestationTrust(raw) {
   const { issuer, oidc, mandate } = parts;
   if (issuer !== undefined && !isText(issuer.iss))
     refuse(".issuer needs iss and jwks");
+  if (issuer !== undefined && issuer.jwks_url !== undefined && (!isText(issuer.jwks_url) || issuer.jwks !== undefined)) {
+    refuse(".issuer takes jwks or jwks_url, not both");
+  }
   if (oidc !== undefined) {
-    const pinned = (w) => isRecord24(w) && isText(w.repository) && isText(w.job_workflow_ref);
+    const pinned = (w) => isRecord25(w) && isText(w.repository) && isText(w.job_workflow_ref);
     if (!isText(oidc.iss) || !Array.isArray(oidc.workflows) || !oidc.workflows.every(pinned))
       refuse(".oidc needs iss, jwks and pinned workflows");
   }
@@ -23612,12 +23766,12 @@ async function sampledForAudit(seed, rate, subject) {
 var TIER1_SURFACES = ["auth", "secrets", "migrations", "signing", "billing"];
 var KEYS = new Set(["min_tier", "max_age_seconds", "sample_rerun_rate", "no_skip"]);
 var TIERS = ["tier-a", "tier-b", "tier-c"];
-var isRecord25 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord26 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseAcceptAttestation(raw, ctx) {
   const refuse = (detail) => {
     throw new GatesError("policy_invalid", `${ctx}.accept_attestation${detail}`);
   };
-  if (!isRecord25(raw))
+  if (!isRecord26(raw))
     return refuse(" must be an object");
   const unknown = Object.keys(raw).find((key) => !KEYS.has(key));
   if (unknown !== undefined)
@@ -23717,6 +23871,54 @@ function loadAttestationRecords(path) {
   return { records, warnings };
 }
 
+// src/runner/hosted-preflight.ts
+function currentRepository(cwd, env) {
+  let name = env.GITHUB_REPOSITORY;
+  if (!name) {
+    const res = runCommand(["git", "remote", "get-url", "origin"], { cwd, env, timeoutMs: 1e4 });
+    name = res.status === 0 ? /^(?:[a-z+]+:\/\/[^/]+\/|[^/:]+:)([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(res.stdout.trim())?.[1] : undefined;
+  }
+  return name !== undefined && /^[\w.-]+\/[\w.-]+$/.test(name) ? name.toLowerCase() : null;
+}
+async function resolveIssuerKeys(pinned, timeoutMs) {
+  const { issuer } = pinned.trust;
+  if (issuer?.jwks_url === undefined)
+    return pinned;
+  const reply = await fetchJwks(issuer.jwks_url, timeoutMs);
+  if (!reply.ok)
+    return `issuer key set not read (${reply.detail})`;
+  return { ...pinned, trust: { ...pinned.trust, issuer: { ...issuer, jwks: reply.value } } };
+}
+async function consultHostedCache(hosted, pinned, targets) {
+  const answers = new Map;
+  const warnings = [];
+  const unavailable = (detail) => {
+    const message = `attestation_cache_unavailable: ${detail}`;
+    if (hosted.requireCache)
+      throw new GatesError("attestation_cache_unavailable", `${message}; --require-cache is set`);
+    warnings.push(`${message}; running the ${targets.length} check(s) it was asked about`);
+  };
+  if (targets.length === 0)
+    return { answers, trust: pinned, warnings };
+  let trust = pinned;
+  const resolved = await resolveIssuerKeys(pinned, hosted.timeoutMs);
+  if (typeof resolved === "string")
+    unavailable(resolved);
+  else
+    trust = resolved;
+  const reply = await lookupAttestations(hosted, targets);
+  if (!reply.ok)
+    unavailable(`hosted lookup failed (${reply.detail})`);
+  else if (reply.value.some((r) => r.status === "miss" && r.reason === "usage_capped"))
+    unavailable("hosted lookup is at its usage cap");
+  else {
+    for (const [i, result] of reply.value.entries()) {
+      answers.set(targets[i].check_id, result.status === "hit" ? { record: result.attestation } : { miss: result.reason });
+    }
+  }
+  return { answers, trust, warnings };
+}
+
 // src/runner/preflight.ts
 var REASONS = [
   "verdict_not_pass",
@@ -23776,12 +23978,26 @@ function changedPaths(resolved, check, address, from) {
     return { detail: "no input file differs: the check definition, or a removed dependency, does" };
   return { changed_paths: changed.slice(0, CHANGED_PATHS_MAX).map((path) => JSON.stringify(path).slice(1, -1)) };
 }
-async function judge({ resolved, req, check, accept, pinned, address, records }, tier1) {
+var HOSTED_REASONS = new Set([
+  "verdict_not_pass",
+  "signer_revoked",
+  "tier_too_low",
+  "expired",
+  "signer_untrusted",
+  "signature_invalid"
+]);
+async function judge(candidates, tier1) {
+  const { resolved, req, check, accept, pinned, address, records, hosted, repository } = candidates;
   const now = Math.floor(Date.now() / 1000);
   const reasons = new Set;
   let skip;
   let stale;
-  for (const raw of records) {
+  const remote = hosted?.record;
+  if (hosted?.miss === "verdict_not_pass")
+    return miss("verdict_not_pass");
+  if (hosted?.miss !== undefined && HOSTED_REASONS.has(hosted.miss))
+    reasons.add(hosted.miss);
+  for (const raw of remote === undefined ? records : [...records, remote]) {
     const named = raw;
     if (named?.check_id !== req.check_id || named.pack !== req.pack)
       continue;
@@ -23792,6 +24008,10 @@ async function judge({ resolved, req, check, accept, pinned, address, records },
     }
     const verified = result.verified;
     const { attestation, mandate_proof } = verified;
+    if (raw === remote && mandate_proof !== undefined && pinned.trust.mandate?.repository.toLowerCase() !== repository) {
+      reasons.add("signer_untrusted");
+      continue;
+    }
     const names = [attestation.attestation_sha, verified.iss, mandate_proof?.chain_digest, mandate_proof?.root_digest];
     if (names.some((name) => name !== undefined && pinned.revoked.has(name))) {
       reasons.add("signer_revoked");
@@ -23835,9 +24055,11 @@ async function judge({ resolved, req, check, accept, pinned, address, records },
 async function preflightChecks(resolved, options) {
   const loaded = options.skipAttested !== undefined ? loadAttestationRecords(resolve13(resolved.cwd, options.skipAttested)) : { records: [], warnings: [] };
   const trust = loadTrust(resolved, options.baseRef);
-  const tier1Run = (options.surfaces ?? []).some((tag) => TIER1_SURFACES.includes(tag));
+  const tier1 = (options.surfaces ?? []).some((tag) => TIER1_SURFACES.includes(tag));
+  const floor = (accept) => tier1 && accept.min_tier === "tier-c" ? "tier-b" : accept.min_tier;
   const outcomes = new Map;
-  const decide = async (req) => {
+  const addressed = [];
+  const address = async (req) => {
     const def = resolved.checkDefs.get(req.check_id)?.def;
     const accept = req.accept_attestation;
     if (accept === undefined || accept.no_skip || req.mandate !== undefined || req.receipt !== undefined)
@@ -23846,27 +24068,45 @@ async function preflightChecks(resolved, options) {
       return miss("no_skip_policy", { detail: "only a shell check with inputs can be skipped" });
     if (typeof trust === "string")
       return miss("trust_unpinned", { detail: trust });
-    let address;
     try {
-      address = await addressCheck(resolved.cwd, def, resolved.env);
+      addressed.push({ req, check: def, accept, address: await addressCheck(resolved.cwd, def, resolved.env) });
     } catch (error) {
       if (isGatesError(error) && (error.code === "dirty_tree" || error.code === "inputs_unresolved")) {
         return miss(error.code, { detail: error.message });
       }
       throw error;
     }
-    return judge({ resolved, req, check: def, accept, pinned: trust, address, records: loaded.records }, tier1Run);
+    return;
   };
-  for (const req of resolved.plan)
-    outcomes.set(req.check_id, await decide(req));
-  return { outcomes, warnings: loaded.warnings };
+  for (const req of resolved.plan) {
+    const missed = await address(req);
+    if (missed !== undefined)
+      outcomes.set(req.check_id, missed);
+  }
+  if (typeof trust === "string")
+    return { outcomes, warnings: loaded.warnings };
+  const cache = options.hosted === undefined ? undefined : await consultHostedCache(options.hosted, trust, addressed.map(({ req, accept, address }) => ({
+    check_id: req.check_id,
+    pack: req.pack,
+    inputs_sha: address.inputs_sha,
+    env_digest: address.env_digest,
+    min_tier: floor(accept),
+    ...accept.max_age_seconds !== undefined ? { max_age_seconds: accept.max_age_seconds } : {}
+  })));
+  const repository = cache === undefined ? null : currentRepository(resolved.cwd, resolved.env);
+  for (const { req, check, accept, address } of addressed) {
+    const hosted = cache?.answers.get(req.check_id);
+    const candidates = { resolved, req, check, accept, pinned: cache?.trust ?? trust, address, records: loaded.records, repository };
+    outcomes.set(req.check_id, await judge(hosted === undefined ? candidates : { ...candidates, hosted }, tier1));
+  }
+  return { outcomes, warnings: [...loaded.warnings, ...cache?.warnings ?? []] };
 }
 
 // src/runner/resolve-plan.ts
 import { resolve as resolve15 } from "node:path";
 
 // src/core/policy-requirements.ts
-var isRecord26 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord27 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseRequirement(raw, ctx) {
   if (typeof raw === "string") {
     if (raw.startsWith("mandate:"))
@@ -23883,7 +24123,7 @@ function parseRequirement(raw, ctx) {
       return { kind: "check", check: raw };
     throw new GatesError("policy_invalid", `${ctx} must be a pack@major, pack/check, mandate:<scope>, or receipt:<gate>`);
   }
-  if (!isRecord26(raw)) {
+  if (!isRecord27(raw)) {
     throw new GatesError("policy_invalid", `${ctx} must be a string or requirement object`);
   }
   const accept = raw.accept_attestation === undefined ? {} : { accept_attestation: parseAcceptAttestation(raw.accept_attestation, ctx) };
@@ -23919,14 +24159,14 @@ function parseRequirement(raw, ctx) {
 }
 
 // src/core/policy-surfaces.ts
-var isRecord27 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord28 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isRepoPath = (v) => typeof v === "string" && v.length > 0 && !v.startsWith("/") && !v.includes("\\") && !v.split("/").includes("..");
 function validatePolicySurfaces(raw) {
-  if (!isRecord27(raw))
+  if (!isRecord28(raw))
     throw new GatesError("policy_invalid", "surfaces must be a map of surface tag -> object");
   const out = {};
   for (const [tag, spec] of Object.entries(raw)) {
-    if (!isRecord27(spec) || Object.keys(spec).some((key) => key !== "class_taxonomy") || !isRepoPath(spec.class_taxonomy)) {
+    if (!isRecord28(spec) || Object.keys(spec).some((key) => key !== "class_taxonomy") || !isRepoPath(spec.class_taxonomy)) {
       throw new GatesError("policy_invalid", `surfaces["${tag}"] must hold only class_taxonomy, a path inside the repository`);
     }
     out[tag] = { class_taxonomy: spec.class_taxonomy };
@@ -23937,7 +24177,7 @@ function validatePolicySurfaces(raw) {
 // src/core/policy.ts
 var GATES_POLICY_SCHEMA = "gates-policy@2";
 var POLICY_MAX_BYTES = 256 * 1024;
-var isRecord28 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord29 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var RULE_ID_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
 function readStringArray(raw, ctx) {
   if (!Array.isArray(raw) || raw.some((x) => typeof x !== "string" || x.length === 0)) {
@@ -23948,7 +24188,7 @@ function readStringArray(raw, ctx) {
 function parseWhen(raw, ctx) {
   if (raw === undefined)
     return { always: true };
-  if (!isRecord28(raw))
+  if (!isRecord29(raw))
     throw new GatesError("policy_invalid", `${ctx}.when must be an object`);
   const allowed = new Set(["paths", "labels", "surface", "branches", "always"]);
   for (const key of Object.keys(raw)) {
@@ -23968,7 +24208,7 @@ function parseWhen(raw, ctx) {
   };
 }
 function validateGatesPolicy(raw) {
-  if (!isRecord28(raw))
+  if (!isRecord29(raw))
     throw new GatesError("policy_invalid", "Policy root must be an object");
   if (raw.schema !== GATES_POLICY_SCHEMA) {
     throw new GatesError("policy_invalid", `Expected schema "${GATES_POLICY_SCHEMA}"`);
@@ -23976,10 +24216,10 @@ function validateGatesPolicy(raw) {
   const packs = raw.packs === undefined ? [] : readStringArray(raw.packs, "packs");
   const config = {};
   if (raw.config !== undefined) {
-    if (!isRecord28(raw.config))
+    if (!isRecord29(raw.config))
       throw new GatesError("policy_invalid", "config must be a map of check_id -> object");
     for (const [k, v] of Object.entries(raw.config)) {
-      if (!CHECK_ID_RE.test(k) || !isRecord28(v)) {
+      if (!CHECK_ID_RE.test(k) || !isRecord29(v)) {
         throw new GatesError("policy_invalid", `config["${k}"] must key a valid check id to an object`);
       }
       config[k] = v;
@@ -23997,7 +24237,7 @@ function validateGatesPolicy(raw) {
   const seenIds = new Set;
   const rules = raw.rules.map((item, idx) => {
     const ctx = `rules[${idx}]`;
-    if (!isRecord28(item))
+    if (!isRecord29(item))
       throw new GatesError("policy_invalid", `${ctx} must be an object`);
     if (typeof item.id !== "string" || !RULE_ID_RE.test(item.id)) {
       throw new GatesError("policy_invalid", `${ctx}.id must be a non-empty kebab-case identifier`);
@@ -24630,9 +24870,11 @@ async function executeCheckDefinition(def, configOverride, ctx) {
   }
 }
 async function runGates(options) {
+  if (options.hosted !== undefined)
+    assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
   const { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan } = resolved;
-  const preflight = options.skipAttested !== undefined ? await preflightChecks(resolved, options) : undefined;
+  const preflight = options.skipAttested !== undefined || options.hosted !== undefined ? await preflightChecks(resolved, options) : undefined;
   const signed = [];
   const mismatches = [];
   const runCtx = {
@@ -24725,7 +24967,8 @@ ${result.evidence.summary}` } };
     ...policySha !== undefined ? { policy_sha: policySha } : {},
     attestations
   });
-  return { bundle, signed, mismatches, warnings: preflight?.warnings ?? [] };
+  const uploads = options.hosted !== undefined && signed.length > 0 ? await uploadAttestations(options.hosted, signed) : [];
+  return { bundle, signed, mismatches, warnings: [...preflight?.warnings ?? [], ...uploads] };
 }
 
 // src/cli/args-flags.ts
@@ -24747,6 +24990,33 @@ function splitFlag(raw) {
   return { flag: raw.slice(0, eq), inline: raw.slice(eq + 1) };
 }
 
+// src/cli/args-hosted.ts
+var HOSTED_VALUE_FLAGS = {
+  "--api-url": "apiUrl",
+  "--token": "token",
+  "--token-env": "tokenEnv"
+};
+var HOSTED_HELP_TEXT = `  --api-url <url>              Hosted attestation cache (https). Needs --token or --token-env
+  --token <token>              Bearer for --api-url: gates:read to look up, gates:attest to upload
+  --token-env <name>           Read the bearer from this environment variable instead
+  --require-cache              Exit 1 when the hosted cache cannot be read, instead of running checks`;
+function hostedOptions(args, env) {
+  const { apiUrl, token, tokenEnv, requireCache = false } = args;
+  if (apiUrl === undefined && token === undefined && tokenEnv === undefined && !requireCache)
+    return;
+  const refuse = (detail) => {
+    throw new GatesError("invalid_arguments", detail);
+  };
+  if (token !== undefined && tokenEnv !== undefined)
+    refuse("Give --token or --token-env, not both");
+  const bearer = (token ?? (tokenEnv === undefined ? undefined : env[tokenEnv]))?.trim();
+  if (apiUrl === undefined || apiUrl === "")
+    return refuse("--token and --require-cache need --api-url; a token is never sent to a default host");
+  if (!bearer)
+    return refuse(tokenEnv !== undefined ? `--token-env ${tokenEnv} is unset or empty` : "--api-url needs --token or --token-env");
+  return { apiUrl, token: bearer, ...requireCache ? { requireCache } : {} };
+}
+
 // src/cli/args-plan.ts
 function parsePlanArgs(argv, defaultCwd) {
   const single = {};
@@ -24757,15 +25027,18 @@ function parsePlanArgs(argv, defaultCwd) {
     "--label": [],
     "--surface": []
   };
-  const singles = new Set(["--cwd", "--policy", "--base", "--head", "--skip-attested", "--format", "--github-step-summary", "--github-output"]);
+  const singles = new Set(["--cwd", "--policy", "--base", "--head", "--skip-attested", "--format", "--github-step-summary", "--github-output", ...Object.keys(HOSTED_VALUE_FLAGS)]);
   let explain = false;
   let help = false;
+  let requireCache = false;
   for (let i = 0;i < argv.length; i++) {
     const { flag, inline } = splitFlag(argv[i]);
     if (flag === "--help" || flag === "-h")
       help = true;
     else if (flag === "--explain" && inline === undefined)
       explain = true;
+    else if (flag === "--require-cache" && inline === undefined)
+      requireCache = true;
     else if (flag === "--json" && inline === undefined)
       single["--format"] = "json";
     else if (singles.has(flag) || Object.hasOwn(many, flag)) {
@@ -24800,6 +25073,8 @@ function parsePlanArgs(argv, defaultCwd) {
     ...optional("skipAttested", "--skip-attested"),
     ...optional("githubStepSummary", "--github-step-summary"),
     ...optional("githubOutput", "--github-output"),
+    ...Object.fromEntries(Object.entries(HOSTED_VALUE_FLAGS).flatMap(([flag, key]) => Object.entries(optional(key, flag)))),
+    ...requireCache ? { requireCache } : {},
     format,
     explain,
     help
@@ -24833,6 +25108,7 @@ function parseEvalArgs(argv, defaultCwd) {
   let githubStepSummary;
   let githubOutput;
   const attested = {};
+  const hosted = {};
   let i = 0;
   const readVal = (flag, inline) => {
     const r = takeValue(argv, i, flag, inline);
@@ -24944,8 +25220,17 @@ function parseEvalArgs(argv, defaultCwd) {
         attested.signTier = tier;
         break;
       }
-      default:
-        throw new GatesError("invalid_arguments", `Unknown flag or positional argument: ${flag}`);
+      case "--require-cache":
+        if (inline !== undefined)
+          throw new GatesError("invalid_arguments", "Flag --require-cache takes no value");
+        hosted.requireCache = true;
+        break;
+      default: {
+        const key = HOSTED_VALUE_FLAGS[flag];
+        if (key === undefined)
+          throw new GatesError("invalid_arguments", `Unknown flag or positional argument: ${flag}`);
+        hosted[key] = readVal(flag, inline);
+      }
     }
   }
   if (attested.signKey === undefined && (attested.signProof !== undefined || attested.signTier !== undefined)) {
@@ -24981,7 +25266,8 @@ function parseEvalArgs(argv, defaultCwd) {
     ...model !== undefined ? { model } : {},
     ...githubStepSummary !== undefined ? { githubStepSummary } : {},
     ...githubOutput !== undefined ? { githubOutput } : {},
-    ...attested
+    ...attested,
+    ...hosted
   };
 }
 function parseGatesArgs(argv, defaultCwd) {
@@ -25036,6 +25322,8 @@ import { resolve as resolve16 } from "node:path";
 
 // src/runner/plan.ts
 async function planGates(options) {
+  if (options.hosted !== undefined)
+    assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
   const { outcomes, warnings } = await preflightChecks(resolved, options);
   const checks = resolved.plan.map((req) => {
@@ -25073,6 +25361,7 @@ Options:
   --base <ref>                 Git base ref: its policy and trusted signers judge the change
   --head <ref>                 Git head ref (default: HEAD)
   --skip-attested <path>       Signed gate-attestation@3 records: a file or a directory
+${HOSTED_HELP_TEXT}
   --check <id>                 Filter to specific check ID(s) (repeatable)
   --file <path>                Explicit changed file path for rule matching (repeatable)
   --label <name>               Pull request label(s), comma-separated or repeatable
@@ -25118,13 +25407,15 @@ async function runPlan(args, io, cwd, env) {
   let policyPath = args.policyPath;
   if (policyPath === undefined && args.packs.length === 0 && existsSync14(resolve16(args.cwd, "gates.yaml")))
     policyPath = "gates.yaml";
-  const { cwd: repo, packs, checks, files, format, explain, githubOutput, githubStepSummary, command: _c, help: _h, policyPath: _p, ...rest } = args;
+  const { cwd: repo, packs, checks, files, format, explain, githubOutput, githubStepSummary, command: _c, help: _h, policyPath: _p, apiUrl, token, tokenEnv, requireCache, ...rest } = args;
+  const hosted = hostedOptions(args, env);
   const plan = await planGates({
     ...rest,
     cwd: repo,
     packs,
     checkFilter: checks,
     env,
+    ...hosted !== undefined ? { hosted } : {},
     ...files !== undefined ? { changedFiles: files } : {},
     ...policyPath !== undefined ? { policyPath } : {}
   });
@@ -25319,6 +25610,7 @@ Options:
   --sign-key <file|ephemeral>  Sign shell checks with inputs; --out then holds gate-attestation-bundle@3
   --sign-proof <file>          mandate-proof@1 delegating to the key (default: GitHub Actions OIDC)
   --sign-tier <tier-b|tier-c>  Tier the Mandate grants (default: tier-c)
+${HOSTED_HELP_TEXT}
   --help, -h                   Show eval help`;
 var PACKS_HELP_TEXT = `Usage: gates packs [--json] [--help]
 
@@ -25491,6 +25783,7 @@ async function runCli(argv, io = DEFAULT_IO) {
       if (existsSync16(defaultPolicy))
         policyPath = "gates.yaml";
     }
+    const hosted = hostedOptions(parsed, env);
     const signer = parsed.signKey !== undefined ? await loadSigner({
       keyPath: parsed.signKey,
       ...parsed.signProof !== undefined ? { proofPath: parsed.signProof } : {},
@@ -25515,7 +25808,8 @@ async function runCli(argv, io = DEFAULT_IO) {
       ...parsed.receiptsPath !== undefined ? { receiptsPath: parsed.receiptsPath } : {},
       ...parsed.receiptStoreUrl !== undefined ? { receiptStoreUrl: parsed.receiptStoreUrl } : {},
       ...parsed.skipAttested !== undefined ? { skipAttested: parsed.skipAttested } : {},
-      ...signer !== undefined ? { signer } : {}
+      ...signer !== undefined ? { signer } : {},
+      ...hosted !== undefined ? { hosted } : {}
     });
     for (const warning of warnings)
       io.stderr(`warning: ${warning}`);

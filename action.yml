@@ -86,9 +86,13 @@ inputs:
     required: false
     default: ""
   api-url:
-    description: Base URL of the Gates API (v1 mode, and v2 hosted receipt fallback when token is set).
+    description: Base URL of the Gates API, https://api.sibylline.group when empty (v1 mode, and v2 hosted receipt fallback). Setting it together with token also turns on the hosted attestation cache.
     required: false
-    default: https://api.sibylline.group
+    default: ""
+  require-cache:
+    description: '"true" fails the run when the hosted attestation cache cannot be read, instead of running the checks. Needs api-url and token (v2 and plan modes).'
+    required: false
+    default: "false"
   eris-version:
     description: eris release tag to install in v1 mode. Empty installs the latest release.
     required: false
@@ -163,7 +167,7 @@ runs:
       shell: bash
       env:
         ERIS_YAKS_TOKEN: ${{ inputs.token }}
-        ERIS_YAKS_URL: ${{ inputs.api-url }}
+        ERIS_YAKS_URL: ${{ inputs.api-url || 'https://api.sibylline.group' }}
         REGISTRY: ${{ inputs.registry }}
       run: '"$ERIS_BIN" gate ci --event "$GITHUB_EVENT_PATH" --registry "$REGISTRY"'
 
@@ -189,7 +193,9 @@ runs:
         GATES_RECEIPTS: ${{ inputs.receipts }}
         GATES_ISSUE: ${{ inputs.issue }}
         GATES_RECEIPT_TOKEN: ${{ inputs.token }}
-        GATES_API_URL: ${{ inputs.api-url }}
+        GATES_API_URL: ${{ inputs.api-url || 'https://api.sibylline.group' }}
+        GATES_CACHE_URL: ${{ inputs.api-url }}
+        GATES_REQUIRE_CACHE: ${{ inputs.require-cache }}
         GATES_BASE_REF: ${{ inputs.base-ref }}
         GATES_LABELS: ${{ inputs.labels }}
         GATES_SURFACE: ${{ inputs.surface }}

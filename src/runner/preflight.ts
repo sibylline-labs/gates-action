@@ -15,6 +15,8 @@ import { TIER1_SURFACES, type AcceptAttestation } from "../core/policy-attestati
 import { loadAttestationRecords } from "./attest-records";
 import { addressCheck, type CheckAddress } from "./check-address";
 import { runCommand } from "./exec";
+import type { HostedOptions } from "./hosted-io";
+import { consultHostedCache, currentRepository, type HostedAnswer } from "./hosted-preflight";
 import type { resolvePlan } from "./resolve-plan";
 import { readTrustFile } from "./trust-file";
 
@@ -47,6 +49,7 @@ export interface PreflightOptions {
   readonly skipAttested?: string;
   readonly baseRef?: string;
   readonly surfaces?: ReadonlyArray<string>;
+  readonly hosted?: HostedOptions;
 }
 
 export const describeSkip = (skip: AttestedSkip): string =>
@@ -100,14 +103,27 @@ interface Candidates {
   readonly pinned: PinnedTrust;
   readonly address: CheckAddress;
   readonly records: ReadonlyArray<unknown>;
+  readonly hosted?: HostedAnswer;
+  /** The repository being checked, when a hosted record needs it. */
+  readonly repository: string | null;
 }
 
-async function judge({ resolved, req, check, accept, pinned, address, records }: Candidates, tier1: boolean): Promise<AttestedSkip | Miss> {
+/** What the hosted cache may say a record was missed for, in this client's words. */
+const HOSTED_REASONS: ReadonlySet<string> = new Set([
+  "verdict_not_pass", "signer_revoked", "tier_too_low", "expired", "signer_untrusted", "signature_invalid",
+] satisfies Array<MissReason>);
+
+async function judge(candidates: Candidates, tier1: boolean): Promise<AttestedSkip | Miss> {
+  const { resolved, req, check, accept, pinned, address, records, hosted, repository } = candidates;
   const now = Math.floor(Date.now() / 1000);
   const reasons = new Set<MissReason>();
   let skip: AttestedSkip | undefined;
   let stale: { readonly from: string; readonly at: string } | undefined;
-  for (const raw of records) {
+  const remote = hosted?.record;
+  // The server saw a signed failure on these inputs, which outweighs any pass held here.
+  if (hosted?.miss === "verdict_not_pass") return miss("verdict_not_pass");
+  if (hosted?.miss !== undefined && HOSTED_REASONS.has(hosted.miss)) reasons.add(hosted.miss as MissReason);
+  for (const raw of remote === undefined ? records : [...records, remote]) {
     const named = raw as { check_id?: unknown; pack?: unknown } | null;
     if (named?.check_id !== req.check_id || named.pack !== req.pack) continue;
     const result = await verifySignedAttestation(raw, pinned.trust, { now });
@@ -117,6 +133,12 @@ async function judge({ resolved, req, check, accept, pinned, address, records }:
     }
     const verified: VerifiedSignedAttestation = result.verified;
     const { attestation, mandate_proof } = verified;
+    // A record names no repository and the server cannot check it, so a Mandate from the cache counts
+    // only when the pinned repository is the one being checked.
+    if (raw === remote && mandate_proof !== undefined && pinned.trust.mandate?.repository.toLowerCase() !== repository) {
+      reasons.add("signer_untrusted");
+      continue;
+    }
     const names = [attestation.attestation_sha, verified.iss, mandate_proof?.chain_digest, mandate_proof?.root_digest];
     if (names.some((name) => name !== undefined && pinned.revoked.has(name))) {
       reasons.add("signer_revoked");
@@ -156,28 +178,62 @@ async function judge({ resolved, req, check, accept, pinned, address, records }:
   return miss(reason, reason === "inputs_sha_mismatch" && stale !== undefined ? changedPaths(resolved, check, address, stale.from) : {});
 }
 
+interface Addressed {
+  readonly req: ResolvedCheckRequirement;
+  readonly check: ShellCheckDefinition;
+  readonly accept: AcceptAttestation;
+  readonly address: CheckAddress;
+}
+
 export async function preflightChecks(resolved: Resolved, options: PreflightOptions): Promise<Preflight> {
   const loaded = options.skipAttested !== undefined ? loadAttestationRecords(resolve(resolved.cwd, options.skipAttested)) : { records: [], warnings: [] };
   const trust = loadTrust(resolved, options.baseRef);
-  const tier1Run = (options.surfaces ?? []).some((tag) => TIER1_SURFACES.includes(tag));
+  const tier1 = (options.surfaces ?? []).some((tag) => TIER1_SURFACES.includes(tag));
+  const floor = (accept: AcceptAttestation) => (tier1 && accept.min_tier === "tier-c" ? "tier-b" : accept.min_tier);
   const outcomes = new Map<string, AttestedSkip | Miss>();
-  const decide = async (req: ResolvedCheckRequirement): Promise<AttestedSkip | Miss> => {
+  const addressed: Array<Addressed> = [];
+  const address = async (req: ResolvedCheckRequirement): Promise<Miss | undefined> => {
     const def = resolved.checkDefs.get(req.check_id)?.def;
     const accept = req.accept_attestation;
     if (accept === undefined || accept.no_skip || req.mandate !== undefined || req.receipt !== undefined) return miss("no_skip_policy");
     if (def?.kind !== "shell" || def.inputs === undefined) return miss("no_skip_policy", { detail: "only a shell check with inputs can be skipped" });
     if (typeof trust === "string") return miss("trust_unpinned", { detail: trust });
-    let address: CheckAddress;
     try {
-      address = await addressCheck(resolved.cwd, def, resolved.env);
+      addressed.push({ req, check: def, accept, address: await addressCheck(resolved.cwd, def, resolved.env) });
     } catch (error) {
       if (isGatesError(error) && (error.code === "dirty_tree" || error.code === "inputs_unresolved")) {
         return miss(error.code, { detail: error.message });
       }
       throw error;
     }
-    return judge({ resolved, req, check: def, accept, pinned: trust, address, records: loaded.records }, tier1Run);
+    return undefined;
   };
-  for (const req of resolved.plan) outcomes.set(req.check_id, await decide(req));
-  return { outcomes, warnings: loaded.warnings };
+  for (const req of resolved.plan) {
+    const missed = await address(req);
+    if (missed !== undefined) outcomes.set(req.check_id, missed);
+  }
+  if (typeof trust === "string") return { outcomes, warnings: loaded.warnings };
+
+  const cache =
+    options.hosted === undefined
+      ? undefined
+      : await consultHostedCache(
+          options.hosted,
+          trust,
+          addressed.map(({ req, accept, address }) => ({
+            check_id: req.check_id,
+            pack: req.pack,
+            inputs_sha: address.inputs_sha,
+            env_digest: address.env_digest,
+            min_tier: floor(accept),
+            ...(accept.max_age_seconds !== undefined ? { max_age_seconds: accept.max_age_seconds } : {}),
+          })),
+        );
+  const repository = cache === undefined ? null : currentRepository(resolved.cwd, resolved.env);
+  for (const { req, check, accept, address } of addressed) {
+    const hosted = cache?.answers.get(req.check_id);
+    const candidates = { resolved, req, check, accept, pinned: cache?.trust ?? trust, address, records: loaded.records, repository };
+    outcomes.set(req.check_id, await judge(hosted === undefined ? candidates : { ...candidates, hosted }, tier1));
+  }
+  return { outcomes, warnings: [...loaded.warnings, ...(cache?.warnings ?? [])] };
 }

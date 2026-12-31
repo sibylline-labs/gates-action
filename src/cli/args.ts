@@ -4,11 +4,12 @@
 
 import { GatesError } from "../core/errors";
 import { splitFlag, takeValue } from "./args-flags";
+import { HOSTED_VALUE_FLAGS, type HostedCliArgs } from "./args-hosted";
 import { parsePlanArgs, type PlanCliArgs } from "./args-plan";
 
 export type EvalOutputFormat = "text" | "json" | "github" | "pr-comment";
 
-export interface EvalCliArgs {
+export interface EvalCliArgs extends HostedCliArgs {
   readonly command: "eval";
   readonly cwd: string;
   readonly packs: ReadonlyArray<string>;
@@ -88,6 +89,7 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
   let githubStepSummary: string | undefined;
   let githubOutput: string | undefined;
   const attested: { -readonly [K in "skipAttested" | "signKey" | "signProof" | "signTier"]?: EvalCliArgs[K] } = {};
+  const hosted: { -readonly [K in keyof HostedCliArgs]: HostedCliArgs[K] } = {};
 
   let i = 0;
   const readVal = (flag: string, inline?: string): string => {
@@ -199,8 +201,15 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
         attested.signTier = tier;
         break;
       }
-      default:
-        throw new GatesError("invalid_arguments", `Unknown flag or positional argument: ${flag}`);
+      case "--require-cache":
+        if (inline !== undefined) throw new GatesError("invalid_arguments", "Flag --require-cache takes no value");
+        hosted.requireCache = true;
+        break;
+      default: {
+        const key = HOSTED_VALUE_FLAGS[flag];
+        if (key === undefined) throw new GatesError("invalid_arguments", `Unknown flag or positional argument: ${flag}`);
+        hosted[key] = readVal(flag, inline);
+      }
     }
   }
 
@@ -239,6 +248,7 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
     ...(githubStepSummary !== undefined ? { githubStepSummary } : {}),
     ...(githubOutput !== undefined ? { githubOutput } : {}),
     ...attested,
+    ...hosted,
   };
 }
 

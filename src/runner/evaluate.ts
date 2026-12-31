@@ -24,6 +24,7 @@ import { runBuiltinCheck } from "../packs/index";
 import { runAstGrepCheck } from "./ast-grep-check";
 import { attestCheck } from "./attest-check";
 import { addressedRun } from "./check-address";
+import { assertHostedUrl, uploadAttestations, type HostedOptions } from "./hosted-io";
 import { runHttpProbeCheck } from "./http-probe-check";
 import { runMandateVerifyCheck } from "./mandate-check";
 import { MONOTONE_PACK, runMonotoneCheck } from "./monotone-check";
@@ -72,6 +73,8 @@ export interface GatesRunOptions extends EvaluateGatesOptions {
   readonly skipAttested?: string;
   /** Sign each `shell` check that declares `inputs` as it runs. */
   readonly signer?: () => Promise<AttestationSigner>;
+  /** The hosted cache: consulted before checks run, and sent the records this run signs. */
+  readonly hosted?: HostedOptions;
 }
 
 export interface GatesRun {
@@ -87,10 +90,11 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
 }
 
 export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
+  if (options.hosted !== undefined) assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
   const { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan } = resolved;
   // Every skip is decided before any check runs, so what one check writes cannot change another's.
-  const preflight = options.skipAttested !== undefined ? await preflightChecks(resolved, options) : undefined;
+  const preflight = options.skipAttested !== undefined || options.hosted !== undefined ? await preflightChecks(resolved, options) : undefined;
   const signed: Array<GateAttestationV3> = [];
   const mismatches: Array<string> = [];
 
@@ -189,5 +193,6 @@ export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
     ...(policySha !== undefined ? { policy_sha: policySha } : {}),
     attestations,
   });
-  return { bundle, signed, mismatches, warnings: preflight?.warnings ?? [] };
+  const uploads = options.hosted !== undefined && signed.length > 0 ? await uploadAttestations(options.hosted, signed) : [];
+  return { bundle, signed, mismatches, warnings: [...(preflight?.warnings ?? []), ...uploads] };
 }

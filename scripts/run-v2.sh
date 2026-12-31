@@ -62,6 +62,15 @@ if [ -n "${GATES_ATTESTATIONS_IN:-}" ]; then
   args+=(--skip-attested "$GATES_ATTESTATIONS_IN")
 fi
 
+# The hosted cache needs both inputs; a token alone still serves hosted receipts.
+if [ -n "${GATES_CACHE_URL:-}" ] && [ -n "${GATES_RECEIPT_TOKEN:-}" ]; then
+  args+=(--api-url "$GATES_CACHE_URL" --token-env GATES_RECEIPT_TOKEN)
+fi
+
+if [ "${GATES_REQUIRE_CACHE:-}" = "true" ]; then
+  args+=(--require-cache)
+fi
+
 if [ "$command" = "eval" ]; then
   if [ -n "${GATES_ONBOARDING_URL:-}" ]; then
     args+=(--onboarding-url "$GATES_ONBOARDING_URL")

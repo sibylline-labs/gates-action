@@ -2,10 +2,11 @@
 
 import { GatesError } from "../core/errors";
 import { splitFlag, takeValue } from "./args-flags";
+import { HOSTED_VALUE_FLAGS, type HostedCliArgs } from "./args-hosted";
 
 export type PlanOutputFormat = "text" | "json" | "github-matrix";
 
-export interface PlanCliArgs {
+export interface PlanCliArgs extends HostedCliArgs {
   readonly command: "plan";
   readonly cwd: string;
   readonly packs: ReadonlyArray<string>;
@@ -33,13 +34,15 @@ export function parsePlanArgs(argv: ReadonlyArray<string>, defaultCwd: string): 
     "--label": [],
     "--surface": [],
   };
-  const singles = new Set(["--cwd", "--policy", "--base", "--head", "--skip-attested", "--format", "--github-step-summary", "--github-output"]);
+  const singles = new Set(["--cwd", "--policy", "--base", "--head", "--skip-attested", "--format", "--github-step-summary", "--github-output", ...Object.keys(HOSTED_VALUE_FLAGS)]);
   let explain = false;
   let help = false;
+  let requireCache = false;
   for (let i = 0; i < argv.length; i++) {
     const { flag, inline } = splitFlag(argv[i]!);
     if (flag === "--help" || flag === "-h") help = true;
     else if (flag === "--explain" && inline === undefined) explain = true;
+    else if (flag === "--require-cache" && inline === undefined) requireCache = true;
     else if (flag === "--json" && inline === undefined) single["--format"] = "json";
     else if (singles.has(flag) || Object.hasOwn(many, flag)) {
       const { value, nextIndex } = takeValue(argv, i, flag, inline);
@@ -71,6 +74,8 @@ export function parsePlanArgs(argv: ReadonlyArray<string>, defaultCwd: string): 
     ...optional("skipAttested", "--skip-attested"),
     ...optional("githubStepSummary", "--github-step-summary"),
     ...optional("githubOutput", "--github-output"),
+    ...Object.fromEntries(Object.entries(HOSTED_VALUE_FLAGS).flatMap(([flag, key]) => Object.entries(optional(key, flag)))),
+    ...(requireCache ? { requireCache } : {}),
     format,
     explain,
     help,
