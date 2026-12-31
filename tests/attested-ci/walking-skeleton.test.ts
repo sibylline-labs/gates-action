@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { GateAttestationV3 } from "../../src/core/attestation-v3";
 import { base64UrlEncode, canonicalJson, utf8Encode } from "../../src/core/canonical";
@@ -133,6 +133,19 @@ describe("attested-ci/walking-skeleton", () => {
     ["a file listed in .git/info/exclude", () => (appendFileSync(join(repo, ".git/info/exclude"), "extra.js\n"), write("packages/base/extra.js", ""))],
     ["a file hidden by an untracked .gitignore that also hides itself", () => (write("packages/base/.gitignore", "*\n"), write("packages/base/extra.js", ""))],
     ["a file hidden by an ignore file in other letters", () => (write("packages/base/.GITIGNORE", "*\n"), write("packages/base/extra.js", ""))],
+    ["a tracked ignore file named as the global excludes", () => {
+      write("packages/other/.gitignore", "*.js\n");
+      commit("ignore elsewhere");
+      git("config", "core.excludesFile", "packages/other/.gitignore"); // relative, so git reports the tracked path
+      write("packages/base/extra.js", "");
+    }],
+    ["a rule that matches only when git ignores case", () => {
+      write(".gitignore", "*.JS\n");
+      git("add", "-f", "--", ".gitignore");
+      git("commit", "-q", "-m", "ignore");
+      git("config", "core.ignoreCase", "true");
+      write("packages/base/extra.js", "");
+    }],
     ["a file in a nested .git directory", () => write("packages/base/.git/extra.js", "")],
     ["a file in a nested .git directory of a new directory", () => write("packages/new/.git/extra.js", "")],
     ["a commit replaced by git replace", () => {
@@ -189,6 +202,9 @@ describe("attested-ci/walking-skeleton", () => {
     write("node_modules/m/.gitignore", "*\n");
     write("node_modules/m/.git/HEAD", "x\n");
     write("logs/run.txt", "x\n");
+    write("caf\u00e9.txt", "x\n");
+    commit("composed name");
+    if (process.platform === "darwin") renameSync(join(repo, "caf\u00e9.txt"), join(repo, "cafe\u0301.txt"));
     expect((await sign()).verdict).toBe("pass");
   });
 

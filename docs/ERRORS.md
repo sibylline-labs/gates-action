@@ -88,7 +88,7 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 
 ### `dirty_tree`
 **Cause:** The working tree does not match `HEAD`, before or after the check ran, or the command did not start at the repository root. The message names the first difference.
-**Fix:** Commit or remove the change, including files hidden by an untracked `.gitignore`. A check that writes into the tree must write to an ignored path.
+**Fix:** Commit or remove the change, including files hidden by an untracked `.gitignore`. A check that writes into the tree must write to a path a tracked `.gitignore` covers. Ignore a cache by its directory (`.cache/`, not `.cache/*`), because a tool may write its own `.gitignore` inside.
 
 ### `inputs_unresolved`
 **Cause:** A check's `inputs` could not be resolved: no `inputs`, a glob that matches nothing, a package outside the workspace, no lockfile, a dependency or link to files that are not tracked inputs, a runtime with no exact version, or another platform than declared.

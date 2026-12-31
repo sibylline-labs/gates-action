@@ -59,6 +59,12 @@ describe("runner/workspace-closure", () => {
     for (const spec of ["npm:other", "npm:other@1", "workspace:packages/other", "workspace:other@^1", "workspace:../other"]) {
       expect(inputs(app(spec))).toContain("packages/other/package.json");
     }
+    const vendored = { ".vendor/tool/index.js": "", "tool-1.0.0.tgz": "", "vendor/a/tool/index.js": "", "vendor/tool/index.js": "" };
+    for (const [spec, file] of [[".vendor/tool", ".vendor/tool/index.js"], ["tool-1.0.0.tgz", "tool-1.0.0.tgz"], ["vendor/a/tool", "vendor/a/tool/index.js"], ["vendor/tool", "vendor/tool/index.js"]] as const) {
+      expect(inputs({ ...vendored, "package.json": JSON.stringify({ workspaces: ["packages/*"], dependencies: { tool: spec } }) })).toContain(file);
+    }
+    const wrapped = inputs({ ...app("patch:tool@file%3A../../tools/x#../../fixes/w.patch"), "fixes/w.patch": "" });
+    expect(wrapped).toEqual(expect.arrayContaining(["tools/x/index.js", "fixes/w.patch"]));
     // The root package's files are every file no other package owns.
     expect(inputs(app("link:../.."))).toContain("README.md");
     const root = JSON.stringify({ workspaces: { packages: ["./packages/*/"] }, overrides: { a: { b: "file:./tools/x" } }, patchedDependencies: { "z@1.0.0": "fixes/z.patch" } });
@@ -66,6 +72,16 @@ describe("runner/workspace-closure", () => {
     expect(viaRoot).toEqual(expect.arrayContaining(["tools/x/index.js", "fixes/z.patch", "patches/y.patch"]));
     const pnpm = inputs({ "package.json": "{}", "bun.lock": undefined, "pnpm-lock.yaml": "", "pnpm-workspace.yaml": 'packages:\n  - "packages/**"\n' });
     expect(pnpm).toEqual(expect.arrayContaining(["packages/base/package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"]));
+  });
+
+  // admits: algorithmic: these are remote or select another package by pattern; refusing them would refuse ordinary repositories.
+  test("accepts remote specs and override selectors", () => {
+    const remote = ["^1.0.0", ">=1 <2 || 3", "latest", "*", "", "catalog:", "catalog:dev", "npm:@s/x@1", "user/repo", "user/repo#feature/x", "github:user/repo", "git+ssh://git@github.com/u/r.git", "git@github.com:u/r.git", "https://example.com/x.tgz", "jsr:@s/x@1"];
+    for (const spec of remote) expect([spec, inputs({ "packages/app/package.json": pkg("app", { dependencies: { "@s/tool": spec, lib: "workspace:*" } }) })]).toEqual([spec, inputs()]);
+    for (const key of ["lib@1", "foo>lib", "**/lib", "foo@1>lib@2"]) {
+      const root = { workspaces: ["packages/*"], devDependencies: { hoisted: "workspace:*" }, resolutions: { [key]: "workspace:*" } };
+      expect([key, inputs({ "package.json": JSON.stringify(root) })]).toEqual([key, inputs()]);
+    }
   });
 
   // admits: algorithmic: an unresolved part of the graph must refuse, because leaving it out would look like a smaller closure.
@@ -85,6 +101,13 @@ describe("runner/workspace-closure", () => {
       () => inputs(app("~/tool")),
       () => inputs(app("link:tool")),
       () => inputs(app("workspace:*")),
+      () => inputs(app("missing-1.0.0.tgz")),
+      () => inputs(app("vendor/a/missing")),
+      () => inputs(app("C:\\tool")),
+      () => inputs(app("patch:tool@file%3A../../gone#~builtin<x>")),
+      () => inputs({ "package.json": JSON.stringify({ workspaces: ["packages/*", "libs/[a-z]"] }) }),
+      () => inputs({ "package.json": JSON.stringify({ workspaces: ["packages/*", "libs/@(a|b)"] }) }),
+      () => inputs({ "package.json": JSON.stringify({ workspaces: ["packages/*"], pnpm: { packageExtensions: { x: { dependencies: { y: "file:gone" } } } } }) }),
       () => inputs(app("patch:z@npm%3A1.0.0#./gone.patch")),
     ];
     for (const run of cases) expect(run).toThrow(expect.objectContaining({ code: "inputs_unresolved" }));

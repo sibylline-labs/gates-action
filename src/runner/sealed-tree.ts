@@ -6,6 +6,7 @@
  */
 
 import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import type { InputFile } from "../core/attestation-inputs";
 import { runCommand } from "./exec";
@@ -39,7 +40,7 @@ function read(cwd: string, env: Readonly<Record<string, string | undefined>>): S
       raw: true,
       ...(input !== undefined ? { input } : {}),
     });
-    if (!allowed.includes(res.status)) throw new Unsealed(`git ${args[0]} failed`);
+    if (!allowed.includes(res.status)) throw new Unsealed(`git ${args.find((arg) => /^[a-z]+-?[a-z]+$/.test(arg))} failed`);
     return res.stdout;
   };
   const list = (out: string): ReadonlyArray<string> => out.split("\0").filter(Boolean);
@@ -57,14 +58,18 @@ function read(cwd: string, env: Readonly<Record<string, string | undefined>>): S
 
   if (git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]) !== "") throw new Unsealed("git status is not clean");
   const tracked = new Set(files.map((f) => f.path));
-  const extra = walk(cwd).filter((path) => !tracked.has(path));
+  // macOS finds a file by either Unicode form of its name, and git records the composed one.
+  const known = (path: string): boolean => tracked.has(path) || (process.platform === "darwin" && tracked.has(path.normalize("NFC")));
+  const extra = walk(cwd).filter((path) => !known(path));
   const ignored = new Set<string>();
   if (extra.length > 0) {
-    const fields = git(["check-ignore", "-v", "-z", "--no-index", "--stdin"], extra.map((path) => `${path}\0`).join(""), [0, 1]).split("\0");
+    // Local config could otherwise apply a tracked rule where HEAD does not: a file named as the global excludes, or looser case.
+    const strict = ["-c", `core.excludesFile=${devNull}`, "-c", "core.ignoreCase=false"];
+    const fields = git([...strict, "check-ignore", "-v", "-z", "--no-index", "--stdin"], extra.map((path) => `${path}\0`).join(""), [0, 1]).split("\0");
     for (let i = 0; i + 3 < fields.length; i += 4) {
       const [source, , pattern, path] = fields.slice(i, i + 4) as [string, string, string, string];
       // An ignore rule counts only when HEAD holds it. Anything else could have been written to hide a file.
-      if (tracked.has(source) && !pattern.startsWith("!")) ignored.add(path);
+      if (/(?:^|\/)\.gitignore$/.test(source) && tracked.has(source) && !pattern.startsWith("!")) ignored.add(path);
     }
   }
   const hidden = extra.find((path) => !ignored.has(path));

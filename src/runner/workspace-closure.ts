@@ -14,8 +14,11 @@ const ROOT_CONFIG_RE =
 const PATCH_DIRS = ["patches/", ".yarn/patches/"];
 const DEPENDENCY_KEYS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "overrides", "resolutions"] as const;
 const CATALOG_KEYS = ["catalog", "catalogs"] as const;
-/** Specs that name a path: `file:x`, `link:x`, `portal:x`, `exec:x`, or a bare `./x`, `../x`, `/x`, `~/x`. */
-const PATH_SPEC_RE = /^(?:(?:file|link|portal|exec):(.*)|((?:\.{1,2}|~)?\/.*|\.{1,2}))$/s;
+/** Specs that always name a path: `file:x`, `link:x`, `portal:x`, `exec:x`, `.x`, `/x`, `~/x`, `C:\x`, and a bare `x.tgz`. */
+const PATH_SPEC_RE = /^(?:(?:file|link|portal|exec):(.*)|(\..*|~?\/.*|[A-Za-z]:[\\/].*|[^:]*\.(?:tgz|tar|tar\.gz)))$/is;
+const GITHUB_SHORTHAND_RE = /^[^/:#]+\/[^/:#]+(?:#.*)?$/;
+/** Glob syntax package managers accept and `matchGlob` does not. */
+const UNSUPPORTED_GLOB_RE = /[[\]()\\]|\{[^}]*(?:\{|\.\.)/;
 /** `npm:name@range` installs one package under another's name. */
 const ALIAS_RE = /^((?:@[^/@]+\/)?[^/@]+)(?:@|$)/;
 
@@ -29,6 +32,9 @@ function specs(value: unknown): ReadonlyArray<readonly [string, string]> {
   if (!isRecord(value)) return [];
   return Object.entries(value).flatMap(([name, spec]) => (typeof spec === "string" ? [[name, spec] as const] : specs(spec)));
 }
+
+// The package an override selects: `lib` in `lib@1`, `foo>lib` and `**/lib`.
+const selected = (key: string): string => /((?:@[^/@]+\/)?[^/@]+)(?:@[^/]*)?$/.exec(key.split(">").pop()!)?.[1] ?? key;
 
 /** Pick the inputs of `target` out of `tracked`, the repository's file list. `readText` reads one tracked file. */
 export function workspaceInputs(tracked: ReadonlyArray<string>, readText: (path: string) => string, target: string): ReadonlySet<string> {
@@ -48,16 +54,20 @@ export function workspaceInputs(tracked: ReadonlyArray<string>, readText: (path:
 
   const workspaces = isRecord(root.workspaces) ? root.workspaces : {};
   const pnpm = isRecord(root.pnpm) ? root.pnpm : {};
-  let shared: Json = {};
-  if (files.has("pnpm-workspace.yaml")) {
+  const yaml = (path: string): Json => {
+    if (!files.has(path)) return {};
     try {
-      const doc = parse(readText("pnpm-workspace.yaml"), { maxAliasCount: 25 }) as unknown;
-      if (isRecord(doc)) shared = doc;
+      const doc = parse(readText(path), { maxAliasCount: 25 }) as unknown;
+      return isRecord(doc) ? doc : {};
     } catch {
-      throw unresolved("pnpm-workspace.yaml is not valid YAML");
+      throw unresolved(`${path} is not valid YAML`);
     }
-  }
+  };
+  const shared = yaml("pnpm-workspace.yaml");
+  const yarn = yaml(".yarnrc.yml");
   const patterns = [...strings(root.workspaces), ...strings(workspaces.packages), ...strings(shared.packages)];
+  const odd = patterns.find((p) => UNSUPPORTED_GLOB_RE.test(p));
+  if (odd !== undefined) throw unresolved(`The workspace pattern ${odd} uses glob syntax this version cannot read`);
   const manifests = patterns.map((p) => p.replace(/^(!?)(?:\.\/)?(.*?)\/*$/, "$1$2/package.json"));
   const packages = new Map<string, Json>();
   for (const path of tracked) {
@@ -95,17 +105,30 @@ export function workspaceInputs(tracked: ReadonlyArray<string>, readText: (path:
     const path = PATH_SPEC_RE.exec(spec);
     if (path !== null) {
       const to = (path[1] ?? path[2])!;
-      return addPath(from, /^[/~]/.test(to) ? to : posix.join(dir, to));
+      return addPath(from, /^(?:[/~]|[A-Za-z]:)/.test(to) ? to : posix.join(dir, to));
+    }
+    // `a/b` is a GitHub repository to some package managers and a directory to others.
+    if (spec.includes("/") && !spec.includes(":")) {
+      const to = posix.join(dir, spec);
+      if (!GITHUB_SHORTHAND_RE.test(spec) || files.has(to) || tracked.some((file) => file.startsWith(`${to}/`))) return addPath(from, to);
     }
     if (spec.startsWith("patch:")) {
-      // Yarn: `patch:<package>#<path>&<path>`. `~/` is the repository root, and `builtin<...>` ships with Yarn.
+      // Yarn: `patch:<name>@<encoded spec>#<path>&<path>`. `~/` is the repository root, and `builtin<...>` ships with Yarn.
+      let inner: string;
+      try {
+        inner = decodeURIComponent(spec.slice("patch:".length).split("#")[0]!);
+      } catch {
+        throw unresolved(`${from} has a malformed patch for ${name}`);
+      }
+      const patched = ALIAS_RE.exec(inner)?.[1];
+      if (patched !== undefined && inner.length > patched.length + 1) addSpec(dir, patched, inner.slice(patched.length + 1));
       for (const part of (spec.split("#")[1] ?? "").split("&")) {
         const patch = part.replace(/^optional!/, "").replace(/^~(?=builtin<)/, "").replace(/::.*$/, "");
         if (patch !== "" && !patch.startsWith("builtin<")) addPath(from, patch.startsWith("~/") ? patch.slice(2) : posix.join(dir, patch));
       }
       return;
     }
-    const byName = addNamed(name);
+    const byName = addNamed(selected(name));
     if (spec.startsWith("npm:")) addNamed(ALIAS_RE.exec(spec.slice(4))?.[1] ?? "");
     if (!spec.startsWith("workspace:")) return;
     const rest = spec.slice("workspace:".length);
@@ -114,8 +137,8 @@ export function workspaceInputs(tracked: ReadonlyArray<string>, readText: (path:
     if (!addNamed(ALIAS_RE.exec(rest)?.[1] ?? "") && !byName) throw unresolved(`${from} depends on workspace package ${name}, which does not exist`);
   };
 
-  for (const from of [root, workspaces, pnpm, shared]) {
-    for (const [name, spec] of [...CATALOG_KEYS, "overrides"].flatMap((key) => specs(from[key]))) addSpec(".", name, spec);
+  for (const from of [root, workspaces, pnpm, shared, yarn]) {
+    for (const [name, spec] of [...CATALOG_KEYS, "overrides", "packageExtensions"].flatMap((key) => specs(from[key]))) addSpec(".", name, spec);
     for (const [, patch] of specs(from.patchedDependencies)) addPath("package.json", patch);
   }
   for (const [dir, json] of reached) {
