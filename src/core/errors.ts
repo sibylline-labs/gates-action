@@ -27,6 +27,7 @@ export const GATES_ERROR_CODES = [
   "http_probe_failed",
   "mandate_proof_missing",
   "mandate_verification_failed",
+  "mandate_pin_missing",
   "cli_binary_missing",
   "cli_parity_failed",
   "clean_room_failed",

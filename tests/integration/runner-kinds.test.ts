@@ -7,9 +7,10 @@ import { verifyAttestationIntegrity } from "../../src/core/attestation";
 import { base64UrlEncode, canonicalJson, sha256, sha256Base64Url, utf8Encode } from "../../src/core/canonical";
 import { evaluateGates } from "../../src/runner/evaluate";
 
-async function writeValidMandateProof(filePath: string): Promise<void> {
+async function writeValidMandateProof(filePath: string, jwksPath: string): Promise<void> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
   const pub = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as Record<string, string>;
+  writeFileSync(jwksPath, JSON.stringify({ keys: [pub] }));
   const req = {
     request_id: "01J00000000000000000000777",
     iat: 1760000000,
@@ -67,7 +68,7 @@ describe("integration/runner-kinds", () => {
     try {
       mkdirSync(join(dir, "src"), { recursive: true });
       writeFileSync(join(dir, "src/app.ts"), "export const answer = 42;\n");
-      await writeValidMandateProof(join(dir, "proof.json"));
+      await writeValidMandateProof(join(dir, "proof.json"), join(dir, "jwks.json"));
 
       writeFileSync(
         join(dir, "custom-pack.yaml"),
@@ -95,6 +96,7 @@ checks:
   - id: demo-kinds/mandate-gate
     kind: mandate-verify
     proof_path: proof.json
+    jwks_path: jwks.json
     required_scope: "mandate:work:admin?work_ref=github:acme/repo/pull/2"
     expected_rp_id: "gates.example"
     expected_origin: "https://gates.example"

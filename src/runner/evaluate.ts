@@ -187,19 +187,8 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
     if (req.pack === MONOTONE_PACK) {
       result = await runMonotoneCheck(deltas, options.waiverProofPath, runCtx);
     } else if (req.mandate !== undefined) {
-      result = await runMandateVerifyCheck(
-        {
-          id: req.check_id,
-          kind: "mandate-verify",
-          required_scope: req.mandate.scope,
-          ...(req.mandate.proof_path !== undefined ? { proof_path: req.mandate.proof_path } : {}),
-          ...(req.mandate.proof_env !== undefined ? { proof_env: req.mandate.proof_env } : {}),
-          ...(req.mandate.jwks_path !== undefined ? { jwks_path: req.mandate.jwks_path } : {}),
-          ...(req.mandate.expected_rp_id !== undefined ? { expected_rp_id: req.mandate.expected_rp_id } : {}),
-          ...(req.mandate.expected_origin !== undefined ? { expected_origin: req.mandate.expected_origin } : {}),
-        },
-        runCtx,
-      );
+      const { kind: _ignoredKind, scope, ...mandateFields } = req.mandate;
+      result = await runMandateVerifyCheck({ id: req.check_id, kind: "mandate-verify", required_scope: scope, ...mandateFields }, runCtx);
     } else if (req.receipt !== undefined) {
       const { kind: _ignoredKind, ...receiptFields } = req.receipt;
       result = await runReceiptVerifyCheck({ id: req.check_id, kind: "receipt-verify", ...receiptFields }, runCtx);

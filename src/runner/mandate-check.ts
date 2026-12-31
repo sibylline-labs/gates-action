@@ -1,21 +1,15 @@
 /**
  * `mandate-verify` check kind executor (`check-pack@1`).
- * Supports Tier 1 offline `mandate-proof@1` bundles and Tier 2 `MandateStamp` + JWKS.
+ * Loads a Tier 1 offline `mandate-proof@1` bundle or a Tier 2 `MandateStamp` and
+ * verifies it against the pinned key set, which is required for both.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { MandateVerifyCheckDefinition } from "../core/check-pack";
-import {
-  MANDATE_OFFLINE_PROOF_VERSION,
-  verifyMandateOfflineProof,
-  verifyMandateStamp,
-} from "../core/mandate-verify";
+import { verifyPinnedMandate } from "./pinned-mandate";
 import { readTrustFile } from "./trust-file";
 import type { CheckExecutionResult, CheckRunContext } from "./types";
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 
 function loadJsonFromPath(path: string): { ok: true; data: unknown } | { ok: false; error: string } {
   if (!existsSync(path)) return { ok: false, error: `File not found: ${path}` };
@@ -81,82 +75,39 @@ export async function runMandateVerifyCheck(
     };
   }
 
-  // Tier 2 MandateStamp (when jwks_path is set or document looks like a stamp)
-  if (check.jwks_path !== undefined || (isRecord(doc) && typeof doc.attestation === "string" && doc.version === undefined)) {
-    const jwksRes = check.jwks_path !== undefined ? readTrustFile(check.jwks_path, ctx) : { ok: true as const, data: null };
-    if (!jwksRes.ok) {
-      return {
-        verdict: "fail",
-        evidence: {
-          kind: "mandate-verify",
-          summary: jwksRes.error,
-          diagnostics: [{ code: "mandate_verification_failed", severity: "error", message: jwksRes.error }],
-        },
-      };
-    }
-    const stampCheck = await verifyMandateStamp(doc, jwksRes.data, {
-      ...(check.required_scope !== undefined ? { requiredScope: check.required_scope } : {}),
-      ...(check.expected_org_id !== undefined ? { expectedOrgId: check.expected_org_id } : {}),
-      ...(check.expected_issuer !== undefined ? { expectedIssuer: check.expected_issuer } : {}),
-    });
-    if (!stampCheck.verified) {
-      return {
-        verdict: "fail",
-        evidence: {
-          kind: "mandate-verify",
-          summary: `MandateStamp rejected (${stampCheck.reason})`,
-          diagnostics: [{ code: "mandate_verification_failed", severity: "error", message: `Stamp verification failed: ${stampCheck.reason}` }],
-        },
-      };
-    }
-    return {
-      verdict: "pass",
-      mandateProof: {
-        kind: "mandate-stamp@1",
-        chain_digest: stampCheck.chain_digest,
-        scope: stampCheck.scope,
-        kid: stampCheck.kid,
-        ...(stampCheck.iss !== undefined ? { issuer: stampCheck.iss } : {}),
-      },
-      evidence: {
-        kind: "mandate-verify",
-        summary: `Verified MandateStamp (kid=${stampCheck.kid})`,
-        details: { kind: "mandate-stamp@1", kid: stampCheck.kid, chain_digest: stampCheck.chain_digest },
-      },
-    };
-  }
-
-  // Tier 1 Offline Proof
-  const nowOverride = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
-  const offline = await verifyMandateOfflineProof(doc, {
-    ...(check.required_scope !== undefined ? { requiredScope: check.required_scope } : {}),
-    ...(check.expected_rp_id !== undefined ? { expectedRpId: check.expected_rp_id } : {}),
-    ...(check.expected_origin !== undefined ? { expectedOrigin: check.expected_origin } : {}),
-    ...(nowOverride !== undefined && Number.isFinite(nowOverride) ? { now: nowOverride } : {}),
+  const defaults = ctx.receiptDefaults;
+  const refuse = (code: "mandate_pin_missing" | "mandate_verification_failed", detail: string): CheckExecutionResult => ({
+    verdict: "fail",
+    evidence: { kind: "mandate-verify", summary: detail, diagnostics: [{ code, severity: "error", message: detail }] },
   });
-  if (!offline.ok) {
-    return {
-      verdict: "fail",
-      evidence: {
-        kind: "mandate-verify",
-        summary: `Mandate proof rejected (${offline.code}): ${offline.detail}`,
-        diagnostics: [{ code: "mandate_verification_failed", severity: "error", message: `${offline.code}: ${offline.detail}` }],
-      },
-    };
+  const jwksPath = check.jwks_path ?? defaults?.jwks_path;
+  if (jwksPath === undefined) {
+    return refuse("mandate_pin_missing", "No trusted key set is pinned: set receipts.jwks_path in the policy, or jwks_path on the rule or check");
   }
+  const jwks = readTrustFile(jwksPath, ctx);
+  if (!jwks.ok) return refuse("mandate_verification_failed", jwks.error);
+
+  const orgId = check.expected_org_id ?? defaults?.expected_org_id;
+  const issuer = check.expected_issuer ?? defaults?.expected_issuer;
+  const res = await verifyPinnedMandate(
+    doc,
+    { jwks: jwks.data, ...(orgId !== undefined ? { orgId } : {}), ...(issuer !== undefined ? { issuer } : {}) },
+    {
+      ...(check.required_scope !== undefined ? { requiredScope: check.required_scope } : {}),
+      ...(check.expected_rp_id !== undefined ? { expectedRpId: check.expected_rp_id } : {}),
+      ...(check.expected_origin !== undefined ? { expectedOrigin: check.expected_origin } : {}),
+    },
+    ctx,
+  );
+  if (!res.ok) return refuse(res.code, res.detail);
+  const { proof } = res;
   return {
     verdict: "pass",
-    mandateProof: {
-      kind: MANDATE_OFFLINE_PROOF_VERSION,
-      chain_digest: offline.chainDigest,
-      root_digest: offline.rootDigest,
-      scope: offline.coveredBy ?? offline.scopes[0]!,
-      depth: offline.depth,
-    },
+    mandateProof: proof,
     evidence: {
       kind: "mandate-verify",
-      summary: `Verified ${MANDATE_OFFLINE_PROOF_VERSION} (depth=${offline.depth})`,
-      details: { depth: offline.depth, chain_digest: offline.chainDigest, root_digest: offline.rootDigest },
+      summary: proof.kid !== undefined ? `Verified MandateStamp (kid=${proof.kid})` : `Verified ${proof.kind} (depth=${proof.depth})`,
+      details: { ...proof },
     },
   };
 }
