@@ -56,7 +56,7 @@ inputs:
     required: false
     default: ""
   base-ref:
-    description: Optional git base ref for policy path-rule diff matching.
+    description: Optional git base ref. Its policy judges the change, widening that policy fails, and path rules match the diff from it. Needs full history (fetch-depth 0).
     required: false
     default: ""
   labels:

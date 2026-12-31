@@ -50,6 +50,38 @@ Maps repository context (`changedFiles`, `labels`, `surfaces`, `branch`) to requ
 - Unknown packs, unknown check IDs, duplicate YAML keys, or oversized manifests (> 256 KiB) fail closed.
 - Failed checks can only transition to `waived` when a cryptographically verified Mandate proof covering `mandate:gate:skip?gate=<check_id>` or `mandate:gate:waive_evidence?requirement=<check_id>` is supplied via `--waiver-proof`.
 
+### Policy changes are monotone
+
+With `--base <ref>` (action input `base-ref`), a change cannot lower the bar it is judged by:
+
+- Rules, packs, check config, receipt defaults and signing-key files (`jwks_path`) are read from `<ref>`. A repository whose `<ref>` has no policy yet is judged by the change's own policy, as is a policy file kept outside the repository.
+- The change's copy is compared with the merge-base. Any difference emits a `policy/monotone` attestation: tightening passes, widening fails with `policy_widened`. When nothing differs, no attestation is added.
+- A base that cannot be read fails with `policy_base_unresolved`.
+
+| Tighter | Wider |
+| --- | --- |
+| Add a path, tag, rule, requirement or pack check | Remove or replace one |
+| Drop a `when` condition or a `!negation` | Add one, or disable a rule with `always: false` |
+| Set `allow_skipped: false` or `require_human_grant: true` | Relax either |
+| Pin `jwks_path`, `expected_org_id` or `expected_issuer` where none was set | Change or remove one; add a signing key |
+| Append whole `## <ID>: <title>` classes to a vocabulary | Edit, delete or symlink a vocabulary |
+| | Any change to a receipt source, issue, `token_env`, existing check definition or its config |
+
+Declare each surface's class vocabulary so it is compared too:
+
+```yaml
+surfaces:
+  auth:
+    class_taxonomy: docs/dev/surfaces/auth.md
+```
+
+A widening passes only under a Mandate whose signed scope names this act and this change: `mandate:surface:widen?surface=gates-policy&work_ref=github:<owner>/<repo>/pull/<n>` (or `linear:<issue>` when `--issue` is a tracker key). Supply it with `--waiver-proof`, or as the stamp on a `surface-widen` receipt; a receipt's plain-text `authorized` field is not enough. It is verified against the base ref's `receipts.jwks_path`:
+
+- A `MandateStamp` also needs `receipts.expected_org_id` in the base policy, because one issuer key set can sign for many organisations.
+- An offline `mandate-proof@1` counts only when its root public key is listed in that key set.
+
+The comparison covers the policy, its packs, vocabularies and signing keys. It does not read scripts or rule files that a check runs: protect those with a path rule.
+
 ## 4. v1 & v2 Coexistence in `action.yml`
 
 `scripts/resolve-mode.sh` selects mode cleanly from env-passed action inputs (zero `${{ inputs.* }}` shell interpolation):

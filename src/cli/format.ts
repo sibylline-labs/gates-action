@@ -39,7 +39,7 @@ Options:
   --policy <file>              Path to gates-policy@2 YAML/JSON file (default: gates.yaml when present)
   --cwd <dir>                  Repository directory to evaluate (default: current directory)
   --check <id>                 Filter evaluation to specific check ID(s) (repeatable)
-  --base <ref>                 Git base ref for path-rule diff matching
+  --base <ref>                 Git base ref: its policy judges the change, and path rules match the diff from it
   --head <ref>                 Git head ref (default: HEAD)
   --file <path>                Explicit changed file path for rule matching (repeatable)
   --label <name>               Pull request label(s), comma-separated or repeatable

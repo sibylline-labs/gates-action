@@ -8,5 +8,8 @@ export * from "./mandate-crypto";
 export * from "./mandate-scope";
 export * from "./mandate-verify";
 export * from "./policy";
+export * from "./policy-monotone";
+export * from "./policy-surfaces";
 export * from "./receipt";
 export * from "./redact";
+export * from "./vocabulary";

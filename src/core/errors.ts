@@ -11,6 +11,8 @@ export const GATES_ERROR_CODES = [
   "policy_not_found",
   "policy_too_large",
   "policy_invalid",
+  "policy_base_unresolved",
+  "policy_widened",
   "pack_not_found",
   "pack_too_large",
   "pack_invalid",
