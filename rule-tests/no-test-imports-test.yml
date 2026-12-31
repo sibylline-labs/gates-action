@@ -1,0 +1,20 @@
+id: no-test-imports
+valid:
+  - 'const p = "../tests/x";'
+  - 'import x from "./tests-index";'
+  - 'import x from "../tests-index";'
+  - 'import x from "pkg/tests/x";'
+  - 'readFileSync("../tests/x");'
+invalid:
+  - 'import { F } from "../../tests/attested-ci/fakes";'
+  - 'import type { F } from "../tests/x";'
+  - 'import "../tests/x";'
+  - 'export * from "../tests/x";'
+  - 'export { F } from "../tests/x";'
+  - 'const m = await import("../tests/x");'
+  - 'const m = require("../tests/x");'
+  - 'const m = await import(`../tests/x`);'
+  - "import x from '../tests/x';"
+  - 'import f = require("../tests/x");'
+  - 'import * as t from "../../tests/x";'
+  - 'import x from "./../tests/x";'

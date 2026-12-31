@@ -16,12 +16,15 @@ gates-action/
 ├── rules/                              # ast-grep rules (severity: error)
 │   ├── core-no-io-imports.yml          # Bans Node built-ins & higher-plane imports in src/core/
 │   ├── no-child-process-exec.yml       # Bans exec/execSync and shell:true in src/
+│   ├── no-test-imports.yml             # Bans imports from tests/ in src/ and bin/
 │   └── regex-no-lookbehind.yml         # Bans regex lookbehinds in redactor and leak scanner
 ├── rule-tests/                         # ast-grep rule unit tests
 ├── src/
 │   ├── index.ts                        # Public library root barrel
 │   ├── core/                           # Plane 1: pure, runtime-agnostic contracts & crypto
 │   │   ├── attestation.ts              # gate-attestation@2 emitter, verifier & gate-receipt@v3 bridge
+│   │   ├── attestation-inputs.ts       # inputs_sha & env_digest calculators
+│   │   ├── attestation-v3.ts           # gate-attestation@3 emitter, strict parser & signed claims
 │   │   ├── canonical.ts                # Deterministic canonical JSON & WebCrypto SHA-256
 │   │   ├── check-pack.ts               # check-pack@1 strict YAML/JSON parser & validator
 │   │   ├── errors.ts                   # Stable GatesError catalog (1:1 with docs/ERRORS.md)
@@ -72,4 +75,5 @@ gates-action/
 │       ├── format.ts                   # Text, JSON, GitHub summary & annotation formatters
 │       └── main.ts                     # eval, packs, verify-attestation router
 └── tests/                              # Unit, pack, integration, and bare-Node smoke tests
+    └── attested-ci/                    # Signed-skip prototype & test-only fakes
 ```
