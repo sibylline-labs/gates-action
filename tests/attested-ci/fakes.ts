@@ -94,7 +94,7 @@ export class FakePasskey {
     return { mandate: { repository: "acme/repo", enrolledRootKeys: [this.key.jwk], expectedRpId: "gates.example", ...extra } };
   }
   async proof(holder: SigningKey, options: MandateOptions): Promise<Record<string, unknown>> {
-    const { iat, lifetime = 3600, scope = "sr:us:mandate:ci:attest?repo=acme/repo&pack=fixture@1&tier=tier-c" } = options;
+    const { iat, lifetime = 3600, scope = "sr:us:mandate:ci:attest?repo=acme/repo&pack=fixture:1&tier=tier-c" } = options;
     const middle = await createSigningKey();
     const terms = { iat, exp: iat + lifetime, max_uses: 100, scopes: [scope] };
     const request = { ...terms, request_id: "req_1", max_depth: 1, cnf: { jwk: middle.jwk } };

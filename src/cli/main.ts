@@ -1,20 +1,18 @@
 /**
- * Thin `gates` CLI router (`eval`, `packs`, `verify-attestation`).
+ * Thin `gates` CLI router (`eval`, `plan`, `packs`, `verify-attestation`).
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import {
-  buildAttestationBundle,
-  GATE_ATTESTATION_BUNDLE_SCHEMA,
-  verifyAttestationIntegrity,
-  type GateAttestationBundle,
-} from "../core/attestation";
+import { buildAttestationBundleV3 } from "../core/attestation-v3";
 import { GatesError, isGatesError } from "../core/errors";
 import { formatLinearExtension } from "../core/linear-extension";
 import { listBuiltinPacks } from "../packs/index";
-import { evaluateGates } from "../runner/evaluate";
+import { runGates } from "../runner/evaluate";
 import { parseGatesArgs } from "./args";
+import { PLAN_HELP_TEXT, runPlan } from "./plan";
+import { loadSigner } from "./sign";
+import { verifyAttestationFile } from "./verify";
 import {
   buildLinearExtensionFromBundle,
   CLI_HELP_TEXT,
@@ -41,39 +39,6 @@ const DEFAULT_IO: CliIo = {
   stdout: (line) => process.stdout.write(`${line}\n`),
   stderr: (line) => process.stderr.write(`${line}\n`),
 };
-
-async function verifyAttestationFile(filePath: string): Promise<{ ok: boolean; count: number; detail: string }> {
-  if (!existsSync(filePath)) {
-    return { ok: false, count: 0, detail: `File not found: ${filePath}` };
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-  } catch {
-    return { ok: false, count: 0, detail: "Invalid JSON document" };
-  }
-  if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).schema === GATE_ATTESTATION_BUNDLE_SCHEMA) {
-    const bundle = raw as GateAttestationBundle;
-    if (!Array.isArray(bundle.attestations)) return { ok: false, count: 0, detail: "Bundle attestations must be an array" };
-    for (const att of bundle.attestations) {
-      const check = await verifyAttestationIntegrity(att);
-      if (!check.ok) return { ok: false, count: bundle.attestations.length, detail: `${att.check_id ?? "unknown"}: ${check.detail}` };
-    }
-    const recomputed = await buildAttestationBundle({
-      subject_sha: bundle.subject_sha,
-      ...(bundle.policy_sha !== undefined ? { policy_sha: bundle.policy_sha } : {}),
-      attestations: bundle.attestations,
-    });
-    if (recomputed.bundle_sha !== bundle.bundle_sha) {
-      return { ok: false, count: bundle.attestations.length, detail: "bundle_sha does not match canonical bundle digest" };
-    }
-    return { ok: true, count: bundle.attestations.length, detail: `Verified bundle (${bundle.attestations.length} attestation(s), sha=${bundle.bundle_sha.slice(0, 12)})` };
-  }
-
-  const single = await verifyAttestationIntegrity(raw);
-  if (!single.ok) return { ok: false, count: 1, detail: single.detail };
-  return { ok: true, count: 1, detail: `Verified gate-attestation@2 (sha=${single.attestation_sha.slice(0, 12)})` };
-}
 
 export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO): Promise<number> {
   const jsonMode = argv.includes("--json") || argv.includes("--format=json");
@@ -113,6 +78,14 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
       return result.ok ? 0 : 1;
     }
 
+    if (parsed.command === "plan") {
+      if (parsed.help) {
+        io.stdout(PLAN_HELP_TEXT);
+        return 0;
+      }
+      return await runPlan(parsed, io, cwd, env);
+    }
+
     // eval command
     if (parsed.help) {
       io.stdout(EVAL_HELP_TEXT);
@@ -125,7 +98,20 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
       if (existsSync(defaultPolicy)) policyPath = "gates.yaml";
     }
 
-    const bundle = await evaluateGates({
+    const signer =
+      parsed.signKey !== undefined
+        ? await loadSigner(
+            {
+              keyPath: parsed.signKey,
+              ...(parsed.signProof !== undefined ? { proofPath: parsed.signProof } : {}),
+              ...(parsed.signTier !== undefined ? { tier: parsed.signTier } : {}),
+            },
+            cwd,
+            env,
+          )
+        : undefined;
+
+    const { bundle, signed, mismatches, warnings } = await runGates({
       cwd: parsed.cwd,
       packs: parsed.packs,
       checkFilter: parsed.checks,
@@ -143,7 +129,16 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
       ...(parsed.issue !== undefined ? { issue: parsed.issue } : {}),
       ...(parsed.receiptsPath !== undefined ? { receiptsPath: parsed.receiptsPath } : {}),
       ...(parsed.receiptStoreUrl !== undefined ? { receiptStoreUrl: parsed.receiptStoreUrl } : {}),
+      ...(parsed.skipAttested !== undefined ? { skipAttested: parsed.skipAttested } : {}),
+      ...(signer !== undefined ? { signer } : {}),
     });
+    for (const warning of warnings) io.stderr(`warning: ${warning}`);
+    for (const checkId of mismatches) {
+      // An annotation in the log, which GitHub shows as an error on the run.
+      const line = `::error title=gates.attestation_audit_mismatch@1::attestation_audit_mismatch: ${checkId} did not pass, but a signed record says it did`;
+      if (parsed.format === "github") io.stdout(line);
+      else io.stderr(line);
+    }
 
     const needsLinearExt =
       Boolean(parsed.linearExtension) ||
@@ -159,10 +154,13 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
     const prCommentBody = needsLinearExt ? formatGithubPrComment(bundle, linearOpts) : undefined;
 
     const jsonText = `${JSON.stringify(bundle, null, 2)}\n`;
+    // With a signer, the file holds what another run can verify: the signed records.
+    const written = signer !== undefined ? await buildAttestationBundleV3(signed) : bundle;
+    if (signer !== undefined && signed.length === 0) io.stderr("warning: nothing was signed: no shell check with inputs ran");
     if (parsed.outPath !== undefined) {
       const absOut = resolve(cwd, parsed.outPath);
       mkdirSync(dirname(absOut), { recursive: true });
-      writeFileSync(absOut, jsonText, "utf8");
+      writeFileSync(absOut, `${JSON.stringify(written, null, 2)}\n`, "utf8");
     }
     if (parsed.prCommentPath !== undefined && prCommentBody !== undefined) {
       const absComment = resolve(cwd, parsed.prCommentPath);
@@ -176,7 +174,7 @@ export async function runCli(argv: ReadonlyArray<string>, io: CliIo = DEFAULT_IO
     if (parsed.githubOutput !== undefined && parsed.githubOutput.length > 0) {
       const lines = [
         `verdict=${bundle.verdict}`,
-        `attestations_sha=${bundle.bundle_sha}`,
+        `attestations_sha=${written.bundle_sha}`,
         `attestations_path=${parsed.outPath ?? ""}`,
         `pr_comment_path=${parsed.prCommentPath ?? ""}`,
       ];

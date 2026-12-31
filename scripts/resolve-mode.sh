@@ -2,7 +2,7 @@
 # Resolve execution mode for gates-action (v1 hosted eris gate ci vs v2 zero-SaaS engine).
 #
 # Inputs (environment):
-#   GATES_MODE       auto | v1 | v2
+#   GATES_MODE       auto | v1 | v2 | plan (v2 engine, preflight only)
 #   GATES_PACK       optional v2 check pack ref or path
 #   GATES_POLICY     optional v2 policy path (e.g. gates.yaml)
 #   GATES_WORKDIR    working directory (default: .)
@@ -20,6 +20,9 @@ case "$mode" in
   v1|v2)
     resolved="$mode"
     ;;
+  plan)
+    resolved="v2"
+    ;;
   auto|"")
     if [ -n "$pack" ] || [ -n "$policy" ]; then
       resolved="v2"
@@ -32,7 +35,7 @@ case "$mode" in
     fi
     ;;
   *)
-    echo "::error::invalid mode '$mode'; expected auto, v1, or v2"
+    echo "::error::invalid mode '$mode'; expected auto, v1, v2, or plan"
     exit 1
     ;;
 esac

@@ -21,7 +21,7 @@ export interface AttestationDiagnostic {
 }
 
 export interface GateAttestationEvidence {
-  readonly kind: "check-output" | "inline" | "http-probe" | "ast-grep" | "mandate-verify";
+  readonly kind: "check-output" | "inline" | "http-probe" | "ast-grep" | "mandate-verify" | "attested-skip";
   readonly summary: string;
   readonly details?: Readonly<Record<string, unknown>>;
   readonly diagnostics?: ReadonlyArray<AttestationDiagnostic>;

@@ -1,7 +1,6 @@
 /**
- * Stands in for a command that skips attested checks: the shipped parts, joined the way a command
- * must join them. It lives in `tests/` because the policy opt-in that has to guard a real skip does
- * not exist yet, so no shipped command may offer one.
+ * The shipped parts joined with no policy in between, so the walking skeleton can test the trust
+ * rules on their own. Commands join them in `src/runner/preflight.ts`, behind the policy opt-in.
  */
 
 import type { AttestationTrust } from "../../src/core/attestation-provenance";
