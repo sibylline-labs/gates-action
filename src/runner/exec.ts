@@ -41,6 +41,9 @@ export interface CommandOptions {
   readonly maxOutputBytes?: number;
   /** Return stdout byte for byte: no ANSI stripping, line-ending repair, or truncation. */
   readonly raw?: boolean;
+  readonly input?: string;
+  /** Bytes of output after which the process is stopped and the call fails. */
+  readonly maxBuffer?: number;
 }
 
 export interface CommandResult {
@@ -62,7 +65,8 @@ export function runCommand(argv: ReadonlyArray<string>, options: CommandOptions)
     cwd: options.cwd,
     env: options.env as NodeJS.ProcessEnv | undefined,
     timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    maxBuffer: 8 * 1024 * 1024,
+    maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
+    ...(options.input !== undefined ? { input: options.input } : {}),
     encoding: "utf8",
     shell: false,
   });

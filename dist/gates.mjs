@@ -60,9 +60,9 @@ var require_identity = __commonJS(function(exports) {
 // node_modules/yaml/dist/visit.js
 var require_visit = __commonJS(function(exports) {
   var identity = require_identity();
-  var BREAK = Symbol("break visit");
-  var SKIP = Symbol("skip children");
-  var REMOVE = Symbol("remove node");
+  var BREAK = /* @__PURE__ */ Symbol("break visit");
+  var SKIP = /* @__PURE__ */ Symbol("skip children");
+  var REMOVE = /* @__PURE__ */ Symbol("remove node");
   function visit(node, visitor) {
     const visitor_ = initVisitor(visitor);
     if (identity.isDocument(node)) {
@@ -731,7 +731,7 @@ var require_createNode = __commonJS(function(exports) {
           ref.node = node;
         return node;
       }
-      tagObj = value instanceof Map ? schema[identity.MAP] : (Symbol.iterator in Object(value)) ? schema[identity.SEQ] : schema[identity.MAP];
+      tagObj = value instanceof Map ? schema[identity.MAP] : Symbol.iterator in Object(value) ? schema[identity.SEQ] : schema[identity.MAP];
     }
     if (onTagObj) {
       onTagObj(tagObj);
@@ -5154,7 +5154,7 @@ var require_cst_scalar = __commonJS(function(exports) {
 
 // node_modules/yaml/dist/parse/cst-stringify.js
 var require_cst_stringify = __commonJS(function(exports) {
-  var stringify = (cst) => ("type" in cst) ? stringifyToken(cst) : stringifyItem(cst);
+  var stringify = (cst) => "type" in cst ? stringifyToken(cst) : stringifyItem(cst);
   function stringifyToken(token) {
     switch (token.type) {
       case "block-scalar": {
@@ -5212,9 +5212,9 @@ var require_cst_stringify = __commonJS(function(exports) {
 
 // node_modules/yaml/dist/parse/cst-visit.js
 var require_cst_visit = __commonJS(function(exports) {
-  var BREAK = Symbol("break visit");
-  var SKIP = Symbol("skip children");
-  var REMOVE = Symbol("remove item");
+  var BREAK = /* @__PURE__ */ Symbol("break visit");
+  var SKIP = /* @__PURE__ */ Symbol("skip children");
+  var REMOVE = /* @__PURE__ */ Symbol("remove item");
   function visit(cst, visitor) {
     if ("type" in cst && cst.type === "document")
       cst = { start: cst.start, value: cst.value };
@@ -5278,7 +5278,7 @@ var require_cst = __commonJS(function(exports) {
   var DOCUMENT = "\x02";
   var FLOW_END = "\x18";
   var SCALAR = "\x1F";
-  var isCollection = (token) => !!token && ("items" in token);
+  var isCollection = (token) => !!token && "items" in token;
   var isScalar = (token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar");
   function prettyToken(token) {
     switch (token) {
@@ -7589,12 +7589,62 @@ var $stringify = publicApi.stringify;
 var $visit = visit.visit;
 var $visitAsync = visit.visitAsync;
 
+// src/core/check-inputs.ts
+var INPUT_KEYS = new Set(["workspace_package", "paths", "env_profile"]);
+var PROFILE_KEYS = new Set(["runtime", "os_arch", "env_allowlist"]);
+var LIST_MAX = 256;
+var RUNTIME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+var ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+var OS_ARCH_RE = /^(?:linux|darwin|windows)-(?:x64|arm64)$/;
+var SIGNING_ENV_RE = /^ACTIONS_ID_TOKEN_REQUEST_/;
+var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isInside = (path) => !/[\\\0]/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+function validateCheckInputs(raw, ctx) {
+  const refuse = (detail) => {
+    throw new GatesError("pack_invalid", `${ctx}${detail}`);
+  };
+  const list = (value, key, ok) => {
+    if (!Array.isArray(value) || value.length === 0 || value.length > LIST_MAX || !value.every((x) => typeof x === "string" && ok(x))) {
+      refuse(`.${key} must be a list of 1 to ${LIST_MAX} valid entries`);
+    }
+    return value;
+  };
+  if (!isRecord3(raw))
+    return refuse(" must be an object");
+  const unknown = Object.keys(raw).find((key) => !INPUT_KEYS.has(key));
+  if (unknown !== undefined)
+    refuse(` has an unknown key ${JSON.stringify(unknown)}`);
+  const { workspace_package, paths, env_profile } = raw;
+  if (workspace_package === undefined && paths === undefined)
+    refuse(" needs workspace_package or paths");
+  if (workspace_package !== undefined && (typeof workspace_package !== "string" || !isInside(workspace_package))) {
+    refuse(".workspace_package must be a directory inside the repository");
+  }
+  if (!isRecord3(env_profile))
+    return refuse(".env_profile is required: name the runtimes the check depends on");
+  const unknownEnv = Object.keys(env_profile).find((key) => !PROFILE_KEYS.has(key));
+  if (unknownEnv !== undefined)
+    refuse(`.env_profile has an unknown key ${JSON.stringify(unknownEnv)}`);
+  const { os_arch, env_allowlist } = env_profile;
+  if (os_arch !== undefined && (typeof os_arch !== "string" || !OS_ARCH_RE.test(os_arch)))
+    refuse('.env_profile.os_arch must look like "linux-x64"');
+  return {
+    ...workspace_package !== undefined ? { workspace_package } : {},
+    ...paths !== undefined ? { paths: list(paths, "paths", (p) => isInside(p.replace(/^!/, ""))) } : {},
+    env_profile: {
+      runtime: list(env_profile.runtime, "env_profile.runtime", (name) => RUNTIME_RE.test(name)),
+      ...os_arch !== undefined ? { os_arch } : {},
+      ...env_allowlist !== undefined ? { env_allowlist: list(env_allowlist, "env_profile.env_allowlist", (name) => ENV_NAME_RE.test(name) && !SIGNING_ENV_RE.test(name)) } : {}
+    }
+  };
+}
+
 // src/core/receipt-config.ts
 var GATE_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 var ISSUE_KEY_RE = /^[A-Z][A-Z0-9]*-[0-9]+$/;
 var REF_KEY_RE = /(?:^|\/)([a-z]{2,5}-[0-9]+)(?:-|$)/i;
 var TITLE_KEY_RE = /\b([A-Z]{2,5}-[0-9]+)\b/;
-var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function optStr(obj, key, ctx, code) {
   const v = obj[key];
   if (v === undefined)
@@ -7662,7 +7712,7 @@ function validateReceiptOptions(raw, ctx, code, extraAllowed) {
   };
 }
 function validatePolicyReceiptsConfig(raw) {
-  if (!isRecord3(raw))
+  if (!isRecord4(raw))
     throw new GatesError("policy_invalid", "receipts must be an object");
   if (raw.token !== undefined)
     throw new GatesError("policy_invalid", "receipts.token is forbidden in YAML; use token_env instead");
@@ -7750,7 +7800,7 @@ var CHECK_PACK_SCHEMA = "check-pack@1";
 var PACK_MAX_BYTES = 256 * 1024;
 var PACK_REF_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9][0-9]*$/;
 var CHECK_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
-var isRecord4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function optString(obj, key, ctx) {
   const v = obj[key];
   if (v === undefined)
@@ -7782,7 +7832,7 @@ function optStringRecord(obj, key, ctx) {
   const v = obj[key];
   if (v === undefined)
     return;
-  if (!isRecord4(v))
+  if (!isRecord5(v))
     throw new GatesError("pack_invalid", `${ctx}.${key} must be a string map`);
   const out = {};
   for (const [k, val] of Object.entries(v)) {
@@ -7794,7 +7844,7 @@ function optStringRecord(obj, key, ctx) {
 }
 function validateCheck(raw, idx) {
   const ctx = `checks[${idx}]`;
-  if (!isRecord4(raw))
+  if (!isRecord5(raw))
     throw new GatesError("pack_invalid", `${ctx} must be an object`);
   const id = optString(raw, "id", ctx);
   if (id === undefined || !CHECK_ID_RE.test(id)) {
@@ -7807,6 +7857,8 @@ function validateCheck(raw, idx) {
     ...description !== undefined ? { description } : {},
     ...timeout_ms !== undefined ? { timeout_ms } : {}
   };
+  if (raw.inputs !== undefined && raw.kind !== "shell")
+    throw new GatesError("pack_invalid", `${ctx}.inputs is only for shell checks`);
   switch (raw.kind) {
     case "shell": {
       const command = optStringArray(raw, "command", ctx);
@@ -7822,7 +7874,8 @@ function validateCheck(raw, idx) {
         ...command !== undefined ? { command } : {},
         ...run !== undefined ? { run } : {},
         ...cwd !== undefined ? { cwd } : {},
-        ...env_allowlist !== undefined ? { env_allowlist } : {}
+        ...env_allowlist !== undefined ? { env_allowlist } : {},
+        ...raw.inputs !== undefined ? { inputs: validateCheckInputs(raw.inputs, `${ctx}.inputs`) } : {}
       };
     }
     case "ast-grep": {
@@ -7913,7 +7966,7 @@ function validateCheck(raw, idx) {
       const handler = optString(raw, "handler", ctx);
       if (handler === undefined)
         throw new GatesError("pack_invalid", `${ctx} (builtin) requires handler`);
-      const defaults = raw.defaults !== undefined && isRecord4(raw.defaults) ? raw.defaults : undefined;
+      const defaults = raw.defaults !== undefined && isRecord5(raw.defaults) ? raw.defaults : undefined;
       return { ...base, kind: "builtin", handler, ...defaults !== undefined ? { defaults } : {} };
     }
     default:
@@ -7921,7 +7974,7 @@ function validateCheck(raw, idx) {
   }
 }
 function validateCheckPack(raw) {
-  if (!isRecord4(raw))
+  if (!isRecord5(raw))
     throw new GatesError("pack_invalid", "Check pack root must be an object");
   if (raw.schema !== CHECK_PACK_SCHEMA) {
     throw new GatesError("pack_invalid", `Expected schema "${CHECK_PACK_SCHEMA}"`);
@@ -8147,7 +8200,8 @@ function runCommand(argv, options) {
     cwd: options.cwd,
     env: options.env,
     timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    maxBuffer: 8 * 1024 * 1024,
+    maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
+    ...options.input !== undefined ? { input: options.input } : {},
     encoding: "utf8",
     shell: false
   });
@@ -8262,13 +8316,13 @@ async function resolveGitContext(options) {
 // src/packs/launch-readiness/package-discovery.ts
 import { existsSync as existsSync3, readdirSync as readdirSync2, readFileSync as readFileSync2, statSync as statSync3 } from "node:fs";
 import { basename, join as join2, resolve as resolve2 } from "node:path";
-var isRecord5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord6 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseBins(raw) {
   const bins = {};
   if (typeof raw.bin === "string" && raw.bin.length > 0 && typeof raw.name === "string") {
     const shortName = raw.name.includes("/") ? raw.name.split("/").pop() : raw.name;
     bins[shortName] = raw.bin;
-  } else if (isRecord5(raw.bin)) {
+  } else if (isRecord6(raw.bin)) {
     for (const [k, v] of Object.entries(raw.bin)) {
       if (typeof v === "string" && v.length > 0)
         bins[k] = v;
@@ -8286,17 +8340,17 @@ function readPackageAt(dir) {
   } catch {
     return null;
   }
-  if (!isRecord5(raw) || typeof raw.name !== "string")
+  if (!isRecord6(raw) || typeof raw.name !== "string")
     return null;
   const deps = {};
-  if (isRecord5(raw.dependencies)) {
+  if (isRecord6(raw.dependencies)) {
     for (const [k, v] of Object.entries(raw.dependencies)) {
       if (typeof v === "string")
         deps[k] = v;
     }
   }
   const engines = {};
-  if (isRecord5(raw.engines)) {
+  if (isRecord6(raw.engines)) {
     for (const [k, v] of Object.entries(raw.engines)) {
       if (typeof v === "string")
         engines[k] = v;
@@ -8311,7 +8365,7 @@ function readPackageAt(dir) {
   };
 }
 function workspaceCandidateDirs(rootDir, workspaces) {
-  const patterns = Array.isArray(workspaces) ? workspaces.filter((x) => typeof x === "string") : isRecord5(workspaces) && Array.isArray(workspaces.packages) ? workspaces.packages.filter((x) => typeof x === "string") : [];
+  const patterns = Array.isArray(workspaces) ? workspaces.filter((x) => typeof x === "string") : isRecord6(workspaces) && Array.isArray(workspaces.packages) ? workspaces.packages.filter((x) => typeof x === "string") : [];
   const dirs = [];
   for (const pat of patterns) {
     if (pat.endsWith("/*")) {
@@ -9381,7 +9435,7 @@ var mix = (h) => {
 var combine = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
 
 // node_modules/effect/dist/internal/predicate.js
-var hasProperty = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && (property in self);
+var hasProperty = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
 
 // node_modules/effect/dist/Hash.js
 var symbol = "~effect/Hash";
@@ -10646,19 +10700,6 @@ var headUnsafe = (self) => {
   if (result.done)
     throw new Error("headUnsafe: empty iterable");
   return result.value;
-};
-var constEmpty = {
-  [Symbol.iterator]() {
-    return constEmptyIterator;
-  }
-};
-var constEmptyIterator = {
-  next() {
-    return {
-      done: true,
-      value: undefined
-    };
-  }
 };
 
 // node_modules/effect/dist/Array.js
@@ -14114,7 +14155,7 @@ function findMessage(issue) {
     return;
   if (issue._tag === "Encoding")
     return findMessage(issue.issue);
-  const annotations = issue._tag === "Filter" ? issue.filter.annotations : ("annotations" in issue) ? issue.annotations : issue.ast.annotations;
+  const annotations = issue._tag === "Filter" ? issue.filter.annotations : "annotations" in issue ? issue.annotations : issue.ast.annotations;
   const message = annotations?.[issue._tag === "MissingKey" ? "messageMissingKey" : issue._tag === "UnexpectedKey" ? "messageUnexpectedKey" : "message"];
   if (typeof message === "string")
     return message;
@@ -14909,7 +14950,7 @@ var Objects = class extends ASTNodeImpl {
         for (let index = 0;index < props.length; index++) {
           const property = props[index];
           const name = property.name;
-          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : (name in record);
+          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record;
           const value = hasKey ? record[name] : missing;
           const exit = property.parser(value, options);
           if (!effectIsExit(exit)) {
@@ -14973,7 +15014,7 @@ function stepProperty(s, p, exit) {
 }
 var parsePropertiesOptions = {
   onItem(s, p) {
-    if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : (p.name in s.input))) {
+    if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : p.name in s.input)) {
       return p.parser(missing, s.options);
     }
     const value = s.input[p.name];
@@ -15109,7 +15150,7 @@ var emptyCandidates = /* @__PURE__ */ Object.freeze([]);
 var getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
 var objectPrototypeKeys = /* @__PURE__ */ new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
 var requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
-var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || (key in input) && !requiresOwnProperty(key);
+var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
 function getCandidateIndex(types) {
   let index = candidateIndexCache.get(types);
   if (index)
@@ -18847,14 +18888,14 @@ function createOnce(options) {
 // node_modules/@sibylline-labs/hera/dist/core/http/graphql-errors.js
 var MAX_GRAPHQL_ERRORS = 20;
 var MAX_GRAPHQL_ERROR_MESSAGE_CHARS = 500;
-var isRecord6 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord7 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function toEntry(raw) {
-  if (!isRecord6(raw)) {
+  if (!isRecord7(raw)) {
     return { message: "(no message)" };
   }
   const message = typeof raw.message === "string" ? raw.message.slice(0, MAX_GRAPHQL_ERROR_MESSAGE_CHARS) : "(no message)";
   const path = Array.isArray(raw.path) && raw.path.every((p) => typeof p === "string" || typeof p === "number") ? raw.path : undefined;
-  const code = isRecord6(raw.extensions) ? raw.extensions.code : undefined;
+  const code = isRecord7(raw.extensions) ? raw.extensions.code : undefined;
   return {
     message,
     ...path !== undefined ? { path } : {},
@@ -18875,7 +18916,7 @@ function extractGraphqlErrors(errors) {
 }
 
 // node_modules/@sibylline-labs/hera/dist/core/http/graphql-body-errors.js
-var isRecord7 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord8 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function graphqlErrorsInBody(body) {
   let parsed;
   try {
@@ -18883,7 +18924,7 @@ function graphqlErrorsInBody(body) {
   } catch {
     return null;
   }
-  if (!isRecord7(parsed) || !Array.isArray(parsed.errors)) {
+  if (!isRecord8(parsed) || !Array.isArray(parsed.errors)) {
     return null;
   }
   return extractGraphqlErrors(parsed.errors);
@@ -18896,7 +18937,7 @@ function authorizationHeader(auth) {
   }
   return auth.authorization;
 }
-var isRecord8 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord9 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function withBodyGraphqlErrors(error) {
   if (!HeraHttpError.is(error) || error.reason !== "HttpStatusError" || error.graphqlErrors !== undefined || !error.body) {
     return error;
@@ -18945,7 +18986,7 @@ function graphql(options) {
     } catch (cause) {
       return fail6(makeDecodeHttpError(url, method, res.status, cause));
     }
-    if (!isRecord8(parsed)) {
+    if (!isRecord9(parsed)) {
       return fail6(makeDecodeHttpError(url, method, res.status, "GraphQL reply is not a JSON object"));
     }
     const errors = extractGraphqlErrors(parsed.errors);
@@ -18989,7 +19030,7 @@ var decodeIssue = decodeUnknownOption2(Struct({
   expected: String5,
   message: optional2(String5)
 }));
-function isRecord9(value) {
+function isRecord10(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function asIdentifier(value) {
@@ -19011,7 +19052,7 @@ function asSeconds(value) {
   return Number.isSafeInteger(seconds) ? seconds : undefined;
 }
 function namedBy(body) {
-  const legacy = isRecord9(body.error) ? body.error : {};
+  const legacy = isRecord10(body.error) ? body.error : {};
   const legacyCode = asIdentifier(legacy.code);
   if (legacyCode !== undefined)
     return { code: legacyCode, detail: asText(legacy.message) };
@@ -19027,7 +19068,7 @@ function namedBy(body) {
 }
 function toRefusal(response, read) {
   const body = getOrUndefined(read);
-  const sent = isRecord9(body) ? body : {};
+  const sent = isRecord10(body) ? body : {};
   const { code, reason, detail, issues } = namedBy(sent) ?? { code: UNEXPECTED_RESPONSE };
   const requestId = asIdentifier(sent.request_id) ?? asIdentifier(response.headers.get("x-request-id"));
   const retryAfterSeconds = parseRetryAfter(response.headers.get("retry-after")).retryAfterSeconds ?? asSeconds(sent.retry_after);
@@ -19126,14 +19167,14 @@ function readRequestValue(request, options) {
     return yield* parseJson2(text);
   });
 }
-function isRecord10(value) {
+function isRecord11(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function readBody(request, options) {
   if (!(Number.isInteger(options.maxBytes) && options.maxBytes > 0)) {
     return die3(new Error("HeraHttp.readBody: maxBytes must be a positive integer"));
   }
-  return flatMap2(readRequestValue(request, options), (value) => isRecord10(value) ? succeed5(value) : fail6(malformed()));
+  return flatMap2(readRequestValue(request, options), (value) => isRecord11(value) ? succeed5(value) : fail6(malformed()));
 }
 
 // node_modules/effect/dist/Fiber.js
@@ -20855,7 +20896,7 @@ var WORKFLOW_FILE_RE = /\.ya?ml$/;
 var SECRET_REF_RE = /\$\{\{[^}]*\bsecrets\.([A-Za-z0-9_]+)/g;
 var DEPLOY_RE = /\b(?:deploy|release|publish|ship|wrangler|kubectl\s+apply|terraform\s+apply|docker\s+push|npm\s+publish|gh\s+release)\b/i;
 var ANCESTRY_RE = /\bmerge-base\s+--is-ancestor\b/;
-function isRecord11(v) {
+function isRecord12(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 function triggerNames(on) {
@@ -20863,7 +20904,7 @@ function triggerNames(on) {
     return [on];
   if (Array.isArray(on))
     return on.filter((x) => typeof x === "string");
-  if (isRecord11(on))
+  if (isRecord12(on))
     return Object.keys(on);
   return [];
 }
@@ -20875,7 +20916,7 @@ function stringList2(v) {
   return [];
 }
 function pushFilter(on) {
-  return isRecord11(on) && isRecord11(on.push) ? on.push : {};
+  return isRecord12(on) && isRecord12(on.push) ? on.push : {};
 }
 function pushesTags(on) {
   const names = triggerNames(on);
@@ -20906,9 +20947,9 @@ function secretRefs(value) {
   return n;
 }
 function jobFacts(id, job) {
-  const body = isRecord11(job) ? job : {};
+  const body = isRecord12(job) ? job : {};
   const env = body.environment;
-  const hasEnvironment = typeof env === "string" && env.length > 0 || isRecord11(env) && typeof env.name === "string" && env.name.length > 0;
+  const hasEnvironment = typeof env === "string" && env.length > 0 || isRecord12(env) && typeof env.name === "string" && env.name.length > 0;
   const inheritsSecrets = body.secrets === "inherit";
   const text = JSON.stringify({ id, name: body.name, steps: body.steps, uses: body.uses, with: body.with }) ?? "";
   return {
@@ -20923,11 +20964,11 @@ function scanWorkflowSource(file, source) {
   if (doc.errors.length > 0)
     return { ok: false, file, reason: `YAML parse error: ${doc.errors[0].code}` };
   const root = doc.toJS();
-  if (!isRecord11(root))
+  if (!isRecord12(root))
     return { ok: false, file, reason: "workflow root is not a mapping" };
   const on = root.on ?? root["true"];
   const { jobs, ...rest } = root;
-  const jobMap = isRecord11(jobs) ? jobs : {};
+  const jobMap = isRecord12(jobs) ? jobs : {};
   const names = triggerNames(on);
   return {
     ok: true,
@@ -21182,14 +21223,14 @@ function matchesGlobList(patterns, candidate) {
 }
 
 // src/core/policy-surfaces.ts
-var isRecord12 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord13 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isRepoPath = (v) => typeof v === "string" && v.length > 0 && !v.startsWith("/") && !v.includes("\\") && !v.split("/").includes("..");
 function validatePolicySurfaces(raw) {
-  if (!isRecord12(raw))
+  if (!isRecord13(raw))
     throw new GatesError("policy_invalid", "surfaces must be a map of surface tag -> object");
   const out = {};
   for (const [tag, spec] of Object.entries(raw)) {
-    if (!isRecord12(spec) || Object.keys(spec).some((key) => key !== "class_taxonomy") || !isRepoPath(spec.class_taxonomy)) {
+    if (!isRecord13(spec) || Object.keys(spec).some((key) => key !== "class_taxonomy") || !isRepoPath(spec.class_taxonomy)) {
       throw new GatesError("policy_invalid", `surfaces["${tag}"] must hold only class_taxonomy, a path inside the repository`);
     }
     out[tag] = { class_taxonomy: spec.class_taxonomy };
@@ -21200,7 +21241,7 @@ function validatePolicySurfaces(raw) {
 // src/core/policy.ts
 var GATES_POLICY_SCHEMA = "gates-policy@2";
 var POLICY_MAX_BYTES = 256 * 1024;
-var isRecord13 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord14 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var RULE_ID_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
 function readStringArray(raw, ctx) {
   if (!Array.isArray(raw) || raw.some((x) => typeof x !== "string" || x.length === 0)) {
@@ -21224,7 +21265,7 @@ function parseRequirement(raw, ctx) {
       return { kind: "check", check: raw };
     throw new GatesError("policy_invalid", `${ctx} must be a pack@major, pack/check, mandate:<scope>, or receipt:<gate>`);
   }
-  if (!isRecord13(raw)) {
+  if (!isRecord14(raw)) {
     throw new GatesError("policy_invalid", `${ctx} must be a string or requirement object`);
   }
   if (typeof raw.check === "string" && CHECK_ID_RE.test(raw.check)) {
@@ -21257,7 +21298,7 @@ function parseRequirement(raw, ctx) {
 function parseWhen(raw, ctx) {
   if (raw === undefined)
     return { always: true };
-  if (!isRecord13(raw))
+  if (!isRecord14(raw))
     throw new GatesError("policy_invalid", `${ctx}.when must be an object`);
   const allowed = new Set(["paths", "labels", "surface", "branches", "always"]);
   for (const key of Object.keys(raw)) {
@@ -21277,7 +21318,7 @@ function parseWhen(raw, ctx) {
   };
 }
 function validateGatesPolicy(raw) {
-  if (!isRecord13(raw))
+  if (!isRecord14(raw))
     throw new GatesError("policy_invalid", "Policy root must be an object");
   if (raw.schema !== GATES_POLICY_SCHEMA) {
     throw new GatesError("policy_invalid", `Expected schema "${GATES_POLICY_SCHEMA}"`);
@@ -21285,10 +21326,10 @@ function validateGatesPolicy(raw) {
   const packs = raw.packs === undefined ? [] : readStringArray(raw.packs, "packs");
   const config = {};
   if (raw.config !== undefined) {
-    if (!isRecord13(raw.config))
+    if (!isRecord14(raw.config))
       throw new GatesError("policy_invalid", "config must be a map of check_id -> object");
     for (const [k, v] of Object.entries(raw.config)) {
-      if (!CHECK_ID_RE.test(k) || !isRecord13(v)) {
+      if (!CHECK_ID_RE.test(k) || !isRecord14(v)) {
         throw new GatesError("policy_invalid", `config["${k}"] must key a valid check id to an object`);
       }
       config[k] = v;
@@ -21302,7 +21343,7 @@ function validateGatesPolicy(raw) {
   const seenIds = new Set;
   const rules = raw.rules.map((item, idx) => {
     const ctx = `rules[${idx}]`;
-    if (!isRecord13(item))
+    if (!isRecord14(item))
       throw new GatesError("policy_invalid", `${ctx} must be an object`);
     if (typeof item.id !== "string" || !RULE_ID_RE.test(item.id)) {
       throw new GatesError("policy_invalid", `${ctx}.id must be a non-empty kebab-case identifier`);
@@ -21480,7 +21521,7 @@ import { resolve as resolve9 } from "node:path";
 
 // src/core/mandate-crypto.ts
 var MAX_JWS_LENGTH = 8192;
-var isRecord14 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord15 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isAllZero = (bytes) => bytes.every((b) => b === 0);
 function readDerInteger(der, offset) {
   if (offset + 2 > der.length || der[offset] !== 2)
@@ -21527,7 +21568,7 @@ function derToP1363(sig, allowRawP1363 = true) {
   return out;
 }
 function normalizeP256PublicJwk(raw) {
-  if (!isRecord14(raw) || raw.kty !== "EC" || raw.crv !== "P-256")
+  if (!isRecord15(raw) || raw.kty !== "EC" || raw.crv !== "P-256")
     return null;
   if (raw.d !== undefined)
     return null;
@@ -21575,7 +21616,9 @@ function parseCompactJws(raw, maxLength = MAX_JWS_LENGTH) {
   } catch {
     return null;
   }
-  if (!isRecord14(header) || !isRecord14(payload) || typeof header.alg !== "string")
+  if (!isRecord15(header) || !isRecord15(payload) || typeof header.alg !== "string")
+    return null;
+  if (header.crit !== undefined)
     return null;
   if (header.typ !== undefined && typeof header.typ !== "string")
     return null;
@@ -21632,7 +21675,7 @@ async function verifyWebAuthnAssertion(assertion, publicKeyJwk, options) {
   } catch {
     return { ok: false, code: "invalid_client_data", detail: "Malformed clientDataJSON" };
   }
-  if (!isRecord14(cd) || cd.type !== "webauthn.get") {
+  if (!isRecord15(cd) || cd.type !== "webauthn.get") {
     return { ok: false, code: "invalid_client_data_type", detail: "Expected clientData.type=webauthn.get" };
   }
   if (cd.challenge !== options.expectedChallenge) {
@@ -21801,15 +21844,26 @@ function findCoveringMandateScope(parentScopes, requiredScope) {
 // src/core/mandate-verify.ts
 var MANDATE_OFFLINE_PROOF_VERSION = "mandate-proof@1";
 var MANDATE_LINK_TYP = "mandate-link+jws";
-var isRecord15 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord16 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isNonNegInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
+function rootKeyProblem(root, options) {
+  const enrolled = options.enrolledRootKeys;
+  if (enrolled === undefined) {
+    return options.allowUnenrolledRoot === true ? null : "No enrolled root keys are configured: set enrolledRootKeys";
+  }
+  const match = Array.isArray(enrolled) && enrolled.some((raw) => {
+    const key = normalizeP256PublicJwk(raw);
+    return key !== null && key.x === root.x && key.y === root.y;
+  });
+  return match ? null : "The Mandate root was not signed by an enrolled key";
+}
 async function verifyMandateOfflineProof(proof, options = {}) {
-  if (!isRecord15(proof) || proof.version !== MANDATE_OFFLINE_PROOF_VERSION) {
+  if (!isRecord16(proof) || proof.version !== MANDATE_OFFLINE_PROOF_VERSION) {
     return { ok: false, code: "invalid_format", detail: `Expected version "${MANDATE_OFFLINE_PROOF_VERSION}"` };
   }
   const root = proof.root;
   const linksRaw = proof.links;
-  if (!isRecord15(root) || !Array.isArray(linksRaw) || !isRecord15(root.request) || !isRecord15(root.webauthn)) {
+  if (!isRecord16(root) || !Array.isArray(linksRaw) || !isRecord16(root.request) || !isRecord16(root.webauthn)) {
     return { ok: false, code: "invalid_structure", detail: "Missing root.request, root.webauthn, or links array" };
   }
   const req = root.request;
@@ -21840,6 +21894,12 @@ async function verifyMandateOfflineProof(proof, options = {}) {
   });
   if (!waRes.ok)
     return waRes;
+  const rootKey = normalizeP256PublicJwk(root.public_key_jwk);
+  if (rootKey === null)
+    return { ok: false, code: "invalid_public_key", detail: "Invalid root P-256 public key" };
+  const unenrolled = rootKeyProblem(rootKey, options);
+  if (unenrolled !== null)
+    return { ok: false, code: "root_key_not_enrolled", detail: unenrolled };
   if (linksRaw.length > req.max_depth) {
     return { ok: false, code: "depth_exceeded", detail: "Delegation chain exceeds root max_depth" };
   }
@@ -21849,7 +21909,7 @@ async function verifyMandateOfflineProof(proof, options = {}) {
     max_depth: req.max_depth,
     max_uses: req.max_uses,
     scopes: rootScopes,
-    cnfJwk: isRecord15(req.cnf) ? req.cnf.jwk : undefined
+    cnfJwk: isRecord16(req.cnf) ? req.cnf.jwk : undefined
   };
   let parentDigest = rootDigest;
   for (let i = 0;i < linksRaw.length; i++) {
@@ -21882,7 +21942,7 @@ async function verifyMandateOfflineProof(proof, options = {}) {
       max_depth: lp.max_depth,
       max_uses: lp.max_uses,
       scopes: linkScopes,
-      cnfJwk: isRecord15(lp.cnf) ? lp.cnf.jwk : undefined
+      cnfJwk: isRecord16(lp.cnf) ? lp.cnf.jwk : undefined
     };
   }
   const now = options.now ?? Math.floor(Date.now() / 1000);
@@ -21897,13 +21957,24 @@ async function verifyMandateOfflineProof(proof, options = {}) {
     }
   }
   const chainDigest = await sha256Base64Url(canonicalJson(digests));
-  return { ok: true, rootDigest, chainDigest, depth: linksRaw.length, scopes: parent.scopes, coveredBy };
+  return {
+    ok: true,
+    rootDigest,
+    chainDigest,
+    depth: linksRaw.length,
+    scopes: parent.scopes,
+    coveredBy,
+    rootKey,
+    rootIat: req.iat,
+    rootExp: req.exp,
+    holderKey: normalizeP256PublicJwk(parent.cnfJwk)
+  };
 }
 async function verifyMandateStamp(stamp, jwks, options = {}) {
-  if (jwks === undefined || jwks === null || !isRecord15(jwks) || !Array.isArray(jwks.keys)) {
+  if (jwks === undefined || jwks === null || !isRecord16(jwks) || !Array.isArray(jwks.keys)) {
     return { verified: false, reason: "jwks_unavailable" };
   }
-  if (!isRecord15(stamp) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
+  if (!isRecord16(stamp) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
     return { verified: false, reason: "malformed" };
   }
   const parsed = parseCompactJws(stamp.attestation, 4096);
@@ -21912,7 +21983,7 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
   }
   if (parsed.signature.length !== 64)
     return { verified: false, reason: "bad_signature" };
-  const entry = jwks.keys.find((k) => isRecord15(k) && k.kid === parsed.header.kid);
+  const entry = jwks.keys.find((k) => isRecord16(k) && k.kid === parsed.header.kid);
   const jwk = entry !== undefined ? normalizeP256PublicJwk(entry) : null;
   const key = jwk !== null ? await importP256VerifyKey(jwk) : null;
   if (key === null)
@@ -21943,17 +22014,13 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
 }
 
 // src/runner/pinned-mandate.ts
-var isRecord16 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord17 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var rejected = (detail) => ({ ok: false, code: "mandate_verification_failed", detail });
 async function verifyPinnedMandate(doc, pins, terms, ctx) {
-  if (isRecord16(doc) && doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
-    const root = normalizeP256PublicJwk(isRecord16(doc.root) ? doc.root.public_key_jwk : undefined);
-    const keys = isRecord16(pins.jwks) && Array.isArray(pins.jwks.keys) ? pins.jwks.keys.map(normalizeP256PublicJwk) : [];
-    if (root === null || !keys.some((key) => key?.x === root.x && key.y === root.y)) {
-      return rejected("Mandate proof rejected (untrusted_root): its root key is not in the pinned key set");
-    }
+  if (isRecord17(doc) && doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
+    const enrolledRootKeys = isRecord17(pins.jwks) && Array.isArray(pins.jwks.keys) ? pins.jwks.keys : [];
     const now = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
-    const res = await verifyMandateOfflineProof(doc, { ...terms, ...now !== undefined && Number.isFinite(now) ? { now } : {} });
+    const res = await verifyMandateOfflineProof(doc, { ...terms, enrolledRootKeys, ...now !== undefined && Number.isFinite(now) ? { now } : {} });
     if (!res.ok)
       return rejected(`Mandate proof rejected (${res.code}): ${res.detail}`);
     const proof = { chain_digest: res.chainDigest, root_digest: res.rootDigest, scope: res.coveredBy ?? res.scopes[0], depth: res.depth };
@@ -21973,7 +22040,7 @@ async function verifyPinnedMandate(doc, pins, terms, ctx) {
   return {
     ok: true,
     proof: { kind: "mandate-stamp@1", chain_digest: stamp.chain_digest, scope: stamp.scope, kid: stamp.kid, ...stamp.iss !== undefined ? { issuer: stamp.iss } : {} },
-    delegated: isRecord16(doc) && doc.id !== doc.root_id
+    delegated: isRecord17(doc) && doc.id !== doc.root_id
   };
 }
 
@@ -22099,27 +22166,27 @@ var SHA256_RE2 = /^[0-9a-f]{64}$/;
 var VERDICTS = new Set(["PASS", "AMENDED", "BLOCKING", "SKIPPED"]);
 var RECEIPT_SCHEMAS = new Set(["gate-receipt@v1", "gate-receipt@v2", "gate-receipt@v3"]);
 var MEDIA_KINDS = new Set(["screenshot", "video"]);
-var isRecord17 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord18 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function parseGateReceipt(raw, meta) {
-  if (!isRecord17(raw) || typeof raw.schema !== "string" || !RECEIPT_SCHEMAS.has(raw.schema)) {
+  if (!isRecord18(raw) || typeof raw.schema !== "string" || !RECEIPT_SCHEMAS.has(raw.schema)) {
     return { error: "Expected gate-receipt@v1, gate-receipt@v2, or gate-receipt@v3" };
   }
   const source = meta?.source ?? "file";
   if (raw.mandate !== undefined && (raw.schema !== "gate-receipt@v3" || source === "marker")) {
     return { error: "Forged mandate stamp on non-v3 or marker receipt", forgedMandate: true };
   }
-  if (typeof raw.gate !== "string" || !GATE_NAME_RE.test(raw.gate) || typeof raw.issue !== "string" || !ISSUE_KEY_RE.test(raw.issue) || typeof raw.verdict !== "string" || !VERDICTS.has(raw.verdict) || typeof raw.actor !== "string" || raw.actor.length === 0 || typeof raw.recorded_at !== "string" || raw.recorded_at.length === 0 || !isRecord17(raw.artifact) || typeof raw.artifact.sha256 !== "string" || !SHA256_RE2.test(raw.artifact.sha256) || !Array.isArray(raw.evidence)) {
+  if (typeof raw.gate !== "string" || !GATE_NAME_RE.test(raw.gate) || typeof raw.issue !== "string" || !ISSUE_KEY_RE.test(raw.issue) || typeof raw.verdict !== "string" || !VERDICTS.has(raw.verdict) || typeof raw.actor !== "string" || raw.actor.length === 0 || typeof raw.recorded_at !== "string" || raw.recorded_at.length === 0 || !isRecord18(raw.artifact) || typeof raw.artifact.sha256 !== "string" || !SHA256_RE2.test(raw.artifact.sha256) || !Array.isArray(raw.evidence)) {
     return { error: "Malformed gate-receipt fields" };
   }
   let artifact_copy;
   if (raw.artifact.copy !== undefined) {
     const c = raw.artifact.copy;
-    if (!isRecord17(c) || c.encoding !== "gzip+base64" || typeof c.content !== "string" || typeof c.bytes !== "number" || !Number.isSafeInteger(c.bytes) || c.bytes < 0 || c.bytes > ARTIFACT_COPY_MAX_BYTES) {
+    if (!isRecord18(c) || c.encoding !== "gzip+base64" || typeof c.content !== "string" || typeof c.bytes !== "number" || !Number.isSafeInteger(c.bytes) || c.bytes < 0 || c.bytes > ARTIFACT_COPY_MAX_BYTES) {
       return { error: "Malformed artifact.copy" };
     }
     artifact_copy = { encoding: "gzip+base64", content: c.content, bytes: c.bytes };
   }
-  const mandate = isRecord17(raw.mandate) ? raw.mandate : undefined;
+  const mandate = isRecord18(raw.mandate) ? raw.mandate : undefined;
   const legacy_receipt = {
     issue: raw.issue,
     ...typeof raw.user_impact === "string" && ["U0", "U1", "U2", "U3"].includes(raw.user_impact) ? { user_impact: raw.user_impact } : {},
@@ -22139,7 +22206,7 @@ function parseGateReceipt(raw, meta) {
     evidence: raw.evidence,
     ...typeof raw.authorized === "string" && raw.authorized.length > 0 ? { authorized: raw.authorized } : {},
     ...typeof raw.reason === "string" && raw.reason.length > 0 ? { reason: raw.reason } : {},
-    has_doctrine: isRecord17(raw.doctrine),
+    has_doctrine: isRecord18(raw.doctrine),
     ...mandate !== undefined ? { mandate } : {},
     ...typeof meta?.record_sha256 === "string" && SHA256_RE2.test(meta.record_sha256) ? { record_sha256: meta.record_sha256 } : {},
     ...typeof meta?.comment_id === "string" && meta.comment_id.length > 0 ? { comment_id: meta.comment_id } : {},
@@ -22147,7 +22214,7 @@ function parseGateReceipt(raw, meta) {
   };
 }
 function parseReceiptCollection(raw, opts) {
-  if (isRecord17(raw) && raw.contract_version === GATES_CONTRACT_V1 && Array.isArray(raw.receipts) && typeof raw.issue === "string") {
+  if (isRecord18(raw) && raw.contract_version === GATES_CONTRACT_V1 && Array.isArray(raw.receipts) && typeof raw.issue === "string") {
     if (opts?.expectedIssue !== undefined && raw.issue !== opts.expectedIssue) {
       return { error: `Receipt store answered issue "${raw.issue}" instead of requested "${opts.expectedIssue}"` };
     }
@@ -22156,7 +22223,7 @@ function parseReceiptCollection(raw, opts) {
     const receipts = [];
     let invalidCount = typeof raw.invalid === "number" && Number.isInteger(raw.invalid) && raw.invalid >= 0 ? raw.invalid : 0;
     for (const item of raw.receipts) {
-      if (!isRecord17(item) || item.payload === undefined) {
+      if (!isRecord18(item) || item.payload === undefined) {
         invalidCount += 1;
         continue;
       }
@@ -22182,13 +22249,13 @@ function parseReceiptCollection(raw, opts) {
   const receipts = [];
   let invalidCount = 0;
   for (const item of items) {
-    const target = isRecord17(item) && isRecord17(item.payload) ? item.payload : item;
-    const src = isRecord17(item) && item.source === "marker" ? "marker" : isRecord17(item) && typeof item.source === "string" && item.source.length > 0 && item.source !== "file" ? "store" : "file";
+    const target = isRecord18(item) && isRecord18(item.payload) ? item.payload : item;
+    const src = isRecord18(item) && item.source === "marker" ? "marker" : isRecord18(item) && typeof item.source === "string" && item.source.length > 0 && item.source !== "file" ? "store" : "file";
     const parsed = parseGateReceipt(target, {
       source: src,
-      ...isRecord17(item) && typeof item.created_at === "string" ? { created_at: item.created_at } : {},
-      ...isRecord17(item) && (typeof item.record_sha256 === "string" || item.record_sha256 === null) ? { record_sha256: item.record_sha256 } : {},
-      ...isRecord17(item) && typeof item.comment_id === "string" ? { comment_id: item.comment_id } : {}
+      ...isRecord18(item) && typeof item.created_at === "string" ? { created_at: item.created_at } : {},
+      ...isRecord18(item) && (typeof item.record_sha256 === "string" || item.record_sha256 === null) ? { record_sha256: item.record_sha256 } : {},
+      ...isRecord18(item) && typeof item.comment_id === "string" ? { comment_id: item.comment_id } : {}
     });
     if ("error" in parsed)
       invalidCount += 1;
@@ -22217,7 +22284,7 @@ async function verifyReceiptEvidenceDigests(receipt) {
         return { ok: false, detail: `evidence[${i}] must be a string in gate-receipt@v1` };
       continue;
     }
-    if (!isRecord17(item) || typeof item.kind !== "string")
+    if (!isRecord18(item) || typeof item.kind !== "string")
       return { ok: false, detail: `evidence[${i}] is malformed` };
     if (MEDIA_KINDS.has(item.kind)) {
       if (typeof item.asset_url !== "string" || !item.asset_url.startsWith("https://") || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256) || typeof item.bytes !== "number" || !Number.isSafeInteger(item.bytes) || item.bytes < 0) {
@@ -22226,7 +22293,7 @@ async function verifyReceiptEvidenceDigests(receipt) {
       continue;
     }
     if (item.kind === "review-report") {
-      if (!isRecord17(item.report) || item.report.verdict !== undefined || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256)) {
+      if (!isRecord18(item.report) || item.report.verdict !== undefined || typeof item.sha256 !== "string" || !SHA256_RE2.test(item.sha256)) {
         return { ok: false, detail: `evidence[${i}] (review-report) has invalid digest or report` };
       }
       continue;
@@ -22295,7 +22362,7 @@ import { gunzipSync } from "node:zlib";
 var DEFAULT_STORE_TIMEOUT_MS = 20000;
 var EVENT_FILE_MAX_BYTES = 256 * 1024;
 var REFUSAL_BODY_MAX_BYTES = 64 * 1024;
-var isRecord18 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord19 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function isLoopbackHost2(hostname) {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
 }
@@ -22326,10 +22393,10 @@ function extractIssueFromGithubEvent(eventPath) {
     if (!st.isFile() || st.size > EVENT_FILE_MAX_BYTES)
       return null;
     const raw = JSON.parse(readFileSync9(eventPath, "utf8"));
-    if (!isRecord18(raw) || !isRecord18(raw.pull_request))
+    if (!isRecord19(raw) || !isRecord19(raw.pull_request))
       return null;
     const pr = raw.pull_request;
-    const ref = isRecord18(pr.head) && typeof pr.head.ref === "string" ? pr.head.ref : undefined;
+    const ref = isRecord19(pr.head) && typeof pr.head.ref === "string" ? pr.head.ref : undefined;
     const title = typeof pr.title === "string" ? pr.title : undefined;
     return extractIssueKeyFromText(ref, title).key;
   } catch {
@@ -22389,7 +22456,7 @@ function refusedRead(status, body) {
   if (new TextEncoder().encode(body).byteLength <= REFUSAL_BODY_MAX_BYTES) {
     try {
       const data = JSON.parse(body);
-      if (isRecord18(data) && typeof data.code === "string" && data.code.length > 0)
+      if (isRecord19(data) && typeof data.code === "string" && data.code.length > 0)
         errCode = data.code;
     } catch {}
   }
@@ -22606,7 +22673,7 @@ async function runReceiptVerifyCheck(check, ctx) {
 // src/runner/waiver-proof.ts
 import { existsSync as existsSync12, readFileSync as readFileSync10 } from "node:fs";
 import { resolve as resolve11 } from "node:path";
-var isRecord19 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isRecord20 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 function workRefs(ctx) {
   const pull = /^refs\/pull\/([1-9][0-9]*)\//.exec(ctx.env.GITHUB_REF ?? "")?.[1];
   const repo = ctx.env.GITHUB_REPOSITORY;
@@ -22639,7 +22706,7 @@ function baseKeys(ctx) {
     return;
   try {
     const doc = JSON.parse(text);
-    return isRecord19(doc) && Array.isArray(doc.keys) ? { keys: doc.keys } : undefined;
+    return isRecord20(doc) && Array.isArray(doc.keys) ? { keys: doc.keys } : undefined;
   } catch {
     return;
   }

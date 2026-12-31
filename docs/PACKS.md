@@ -127,6 +127,33 @@ checks:
     allow_skipped: false
 ```
 
+### Declaring `inputs`
+
+A `shell` check can declare what it reads, so a [signed result](ARCHITECTURE.md#4-gate-attestation3-signed-addressed-by-inputs) can be matched to a later commit with the same inputs. `gates eval` runs the check as before; a version of `gates` that does not know `inputs` ignores it.
+
+```yaml
+  - id: unit/app
+    kind: shell
+    run: bun test packages/app
+    inputs:
+      workspace_package: packages/app
+      paths: ["scripts/test-setup.ts", "fixtures/**", "!fixtures/tmp/**"]
+      env_profile:
+        runtime: [bun, node]
+        os_arch: linux-x64
+        env_allowlist: [TZ, NODE_ENV]
+```
+
+| Key | Meaning |
+|---|---|
+| `workspace_package` | A JavaScript or TypeScript workspace directory. Adds the package, every workspace package it reaches (aliases and `file:` or `link:` paths included), the root package's own workspace dependencies, the lockfile, root config files such as `tsconfig*.json` and `bunfig.toml`, and patches. |
+| `paths` | Globs over tracked files. A glob that matches nothing is refused. Use this for other languages, with their lockfile listed. |
+| `env_profile.runtime` | Required. Programs whose exact `--version` the result depends on. |
+| `env_profile.os_arch` | Refuse to sign on any other platform. |
+| `env_profile.env_allowlist` | Variables the check may see. `env_allowlist` on the check is added to it. |
+
+One of `workspace_package` or `paths` is required. A symbolic link counts only when the files behind it are inputs too. An unknown key is refused.
+
 ## Requiring Stored Gate Receipts in `gates.yaml`
 
 Express multi-stage receipt workflows directly in `gates-policy@2` using `receipt:<gate>` shorthand or object rules. Supply receipts locally with `--receipts` / `receipts.path` (zero-SaaS), or point at a read-only `gates-contract/v1` store via `--receipt-store` / `receipts.store_url` (or `action.yml` `token` + `api-url`):

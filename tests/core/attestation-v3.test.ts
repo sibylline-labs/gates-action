@@ -28,11 +28,11 @@ const signedRecord = async (overrides: Partial<typeof base> = {}): Promise<GateA
 describe("core/attestation-inputs", () => {
   // admits: algorithmic: a digest that drops a hashed field, or depends on listing order, gives a false skip or a needless run; types cannot see either.
   test("digests ignore listing order and change with every hashed field", async () => {
-    const files = [{ path: "a-b", blob_sha: BLOB_A }, { path: "B/x", blob_sha: BLOB_B }];
+    const files = [{ path: "a-b", mode: "100644", blob_sha: BLOB_A }, { path: "B/x", mode: "100755", blob_sha: BLOB_B }];
     const sha = await computeInputsSha({ check: CHECK, files });
     expect(await computeInputsSha({ check: CHECK, files: [...files].reverse() })).toBe(sha);
     // A fixed value: another implementation of this format must produce the same digest.
-    expect(sha).toBe("2516d8bb10f7a60f378b0a3fad75c13816d8a01e17bf136141cf4fec6c3eabc0");
+    expect(sha).toBe("ca3101a0b3a6506e325d5a6e43ffac205c01700a967810244a88e0ccb2d9aa42");
     const env = { os_arch: "linux-x64", runtimes: { bun: "1.4.4" }, env: { TZ: null } };
     const digest = await computeEnvDigest(env);
     expect(digest).toBe("47449d8b62ed2cf743637d1673ad3c706400e42def5f0971e47569cd62b0225c");
@@ -40,19 +40,20 @@ describe("core/attestation-inputs", () => {
     const changed = await Promise.all([
       computeInputsSha({ check: { ...CHECK, command: ["false"] }, files }),
       computeInputsSha({ check: CHECK, files: [files[0]!] }),
-      computeInputsSha({ check: CHECK, files: [files[0]!, { path: "B/x", blob_sha: BLOB_A }] }),
-      computeInputsSha({ check: CHECK, files: [files[0]!, { path: "B/y", blob_sha: BLOB_B }] }),
+      computeInputsSha({ check: CHECK, files: [files[0]!, { path: "B/x", mode: "100755", blob_sha: BLOB_A }] }),
+      computeInputsSha({ check: CHECK, files: [files[0]!, { path: "B/y", mode: "100755", blob_sha: BLOB_B }] }),
+      computeInputsSha({ check: CHECK, files: [files[0]!, { path: "B/x", mode: "100644", blob_sha: BLOB_B }] }),
       computeEnvDigest({ ...env, os_arch: "linux-arm64" }),
       computeEnvDigest({ ...env, runtimes: { bun: "1.4.5" } }),
       computeEnvDigest({ ...env, env: { TZ: "" } }),
     ]);
-    expect(new Set([sha, digest, ...changed]).size).toBe(9);
+    expect(new Set([sha, digest, ...changed]).size).toBe(10);
   });
 
   // admits: algorithmic: an empty list hashes to one constant that would match every commit, and a duplicate or escaping path makes the digest ambiguous.
   test("refuses empty, duplicate and escaping inputs, and inexact runtimes", async () => {
-    const one = { path: "a", blob_sha: BLOB_A };
-    for (const files of [[], [one, one], [{ ...one, path: "../a" }], [{ ...one, path: "/a" }], [{ ...one, path: "a//b" }], [{ ...one, blob_sha: "abc" }]]) {
+    const one = { path: "a", mode: "100644", blob_sha: BLOB_A };
+    for (const files of [[], [one, one], [{ ...one, path: "../a" }], [{ ...one, path: "/a" }], [{ ...one, path: "a//b" }], [{ ...one, blob_sha: "abc" }], [{ ...one, mode: "160000" }]]) {
       expect(computeInputsSha({ check: CHECK, files })).rejects.toThrow();
     }
     expect(computeEnvDigest({ os_arch: "linux-x64", runtimes: { bun: "latest" }, env: {} })).rejects.toThrow();

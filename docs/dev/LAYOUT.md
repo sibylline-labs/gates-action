@@ -15,6 +15,7 @@ gates-action/
 │   └── scrub-check.ts                  # Public-repo tree + history leak scanner
 ├── rules/                              # ast-grep rules (severity: error)
 │   ├── core-no-io-imports.yml          # Bans Node built-ins & higher-plane imports in src/core/
+│   ├── gates-skip-requires-verified-brand.yml # Only the verifier may make a skip decision
 │   ├── no-child-process-exec.yml       # Bans exec/execSync and shell:true in src/
 │   ├── no-test-imports.yml             # Bans imports from tests/ in src/ and bin/
 │   └── regex-no-lookbehind.yml         # Bans regex lookbehinds in redactor and leak scanner
@@ -23,9 +24,14 @@ gates-action/
 │   ├── index.ts                        # Public library root barrel
 │   ├── core/                           # Plane 1: pure, runtime-agnostic contracts & crypto
 │   │   ├── attestation.ts              # gate-attestation@2 emitter, verifier & gate-receipt@v3 bridge
+│   │   ├── attestation-credential.ts   # What shows whose key signed, and key thumbprints
 │   │   ├── attestation-inputs.ts       # inputs_sha & env_digest calculators
+│   │   ├── attestation-provenance.ts   # Pinned trust & tier derivation
+│   │   ├── attestation-sign.ts         # ES256 signers for issuer, OIDC & Mandate keys
 │   │   ├── attestation-v3.ts           # gate-attestation@3 emitter, strict parser & signed claims
+│   │   ├── attestation-verify.ts       # verifySignedAttestation & attestedSkip, the only sources of a skip
 │   │   ├── canonical.ts                # Deterministic canonical JSON & WebCrypto SHA-256
+│   │   ├── check-inputs.ts             # `inputs` declaration of a shell check
 │   │   ├── check-pack.ts               # check-pack@1 strict YAML/JSON parser & validator
 │   │   ├── errors.ts                   # Stable GatesError catalog (1:1 with docs/ERRORS.md)
 │   │   ├── glob.ts                     # Deterministic glob matcher with negation
@@ -33,6 +39,7 @@ gates-action/
 │   │   ├── mandate-crypto.ts           # Pure WebCrypto P-256 DER/JWS/WebAuthn primitives
 │   │   ├── mandate-scope.ts            # Mandate Spec v1 scope parser & narrowing lattice
 │   │   ├── mandate-verify.ts           # Tier 1 offline & Tier 2 MandateStamp verifier
+│   │   ├── oidc-verify.ts              # RS256 OIDC token verifier
 │   │   ├── policy.ts                   # gates-policy@2 parser & deterministic rule evaluator
 │   │   ├── policy-monotone.ts          # Tighter/wider comparison of two policy sides
 │   │   ├── policy-surfaces.ts          # Optional surfaces map (tag -> class vocabulary)
@@ -59,21 +66,27 @@ gates-action/
 │   │       └── package-discovery.ts    # Publishable package & workspace bin discovery
 │   ├── runner/                         # Plane 3: bounded subprocess & check executors
 │   │   ├── ast-grep-check.ts           # ast-grep scan --json=stream executor
+│   │   ├── attest-check.ts             # Runs an addressed check & signs the result
+│   │   ├── check-address.ts            # inputs_sha & env_digest of a check in a checkout
 │   │   ├── evaluate.ts                 # Deterministic evaluateGates orchestrator
 │   │   ├── exec.ts                     # Bounded argv-only spawnSync, ANSI strip & git context
+│   │   ├── github-oidc.ts              # OIDC token request to the GitHub Actions runner
 │   │   ├── http-probe-check.ts         # HTTPS-by-default HTTP probe with cross-origin header strip
 │   │   ├── mandate-check.ts            # mandate-verify file/env loader & verifier bridge
 │   │   ├── monotone-check.ts           # policy/monotone check
 │   │   ├── pinned-mandate.ts           # Mandate verifier that requires a pinned key set
 │   │   ├── policy-base.ts              # Base-ref policy, pack & signing-key reader
 │   │   ├── trust-file.ts               # JWKS reader that prefers the base ref's copy
+│   │   ├── sealed-tree.ts              # Proves the checkout equals HEAD
 │   │   ├── shell-check.ts              # shell check executor
 │   │   ├── waiver-proof.ts             # Mandate waiver scope, delegation & base-ref key rules
-│   │   └── types.ts                    # Shared check execution types
+│   │   ├── types.ts                    # Shared check execution types
+│   │   └── workspace-closure.ts        # Files a JS/TS workspace package depends on
 │   └── cli/                            # Plane 4: thin CLI router & formatters
 │       ├── args.ts                     # Strict CLI argument parser
 │       ├── format.ts                   # Text, JSON, GitHub summary & annotation formatters
 │       └── main.ts                     # eval, packs, verify-attestation router
 └── tests/                              # Unit, pack, integration, and bare-Node smoke tests
-    └── attested-ci/                    # Signed-skip prototype & test-only fakes
+    ├── attested-ci/                    # Signed-skip loop & test-only authorities
+    └── fixtures/mandate-vectors/       # Published Mandate vectors
 ```

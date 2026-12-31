@@ -1,0 +1,89 @@
+# A check may be skipped only by `attestedSkip`, on a record `verifySignedAttestation` returned.
+# Types stop most other routes. This refuses the ones a type checker lets through: casts, predicates,
+# aliases that hide a cast, and hand-written skip decisions.
+id: gates-skip-requires-verified-brand
+language: typescript
+severity: error
+message: Only src/core/attestation-verify.ts may make a verified record or a skip decision.
+note: >-
+  Call verifySignedAttestation() and attestedSkip(), and test a decision with isAttestedSkip().
+  See docs/ARCHITECTURE.md.
+files:
+  - src/**/*.ts
+  - bin/**/*.ts
+  - tests/attested-ci/prototype.ts
+ignores:
+  - src/core/attestation-verify.ts
+utils:
+  branded-name:
+    any:
+      # `import("...").Brand` parses as a value, so its name is a property.
+      - any: [{ kind: type_identifier }, { kind: property_identifier }]
+        regex: ^(VerifiedSignedAttestation|AttestedSkip)$
+      - kind: identifier
+        regex: ^(verifySignedAttestation|attestedSkip)$
+        inside:
+          kind: type_query
+          stopBy: end
+  names-brand:
+    any:
+      - matches: branded-name
+      - has:
+          matches: branded-name
+          stopBy: end
+  skip-value:
+    any:
+      - kind: string
+        regex: ^["']skip["']$
+      - kind: template_string
+        regex: ^`skip`$
+      - kind: as_expression
+        has: { regex: "^[\"'`]skip[\"'`]$" }
+      - kind: ternary_expression
+        has: { regex: "^[\"'`]skip[\"'`]$" }
+      - kind: parenthesized_expression
+        has: { regex: "^[\"'`]skip[\"'`]$" }
+rule:
+  any:
+    # x as Brand, x as unknown as Brand, x as Brand[]: the cast's type is its last child.
+    - kind: as_expression
+      has:
+        nthChild: { position: 1, reverse: true }
+        matches: names-brand
+    - kind: type_assertion
+      has:
+        kind: type_arguments
+        matches: names-brand
+    # readJson<Brand>(path)
+    - kind: call_expression
+      has:
+        field: type_arguments
+        matches: names-brand
+    - kind: type_predicate
+      has: { field: type, matches: names-brand }
+    - kind: type_alias_declaration
+      has: { field: value, matches: branded-name }
+    - kind: extends_type_clause
+      matches: names-brand
+    - kind: ambient_declaration
+      has:
+        kind: type_annotation
+        matches: names-brand
+        stopBy: end
+    # import { Brand as B }, export { Brand as B }
+    - any:
+        - kind: import_specifier
+        - kind: export_specifier
+      all:
+        - has: { field: name, regex: ^(VerifiedSignedAttestation|AttestedSkip)$ }
+        - has: { field: alias, regex: . }
+    # { action: "skip" }
+    - kind: pair
+      all:
+        - has: { field: key, regex: "^\\[?[\"'`]?action[\"'`]?\\]?$" }
+        - has: { field: value, matches: skip-value }
+    # decision.action = "skip"
+    - kind: assignment_expression
+      all:
+        - has: { field: left, regex: "(\\.action|\\[[\"'`]action[\"'`]\\])$" }
+        - has: { field: right, matches: skip-value }

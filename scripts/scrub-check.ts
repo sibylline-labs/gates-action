@@ -24,6 +24,8 @@ const CONTACT_FILES = new Set(["README.md", "CONTRIBUTING.md", "SECURITY.md", "C
 const LICENCE_FILES = new Set(["LICENSE", "NOTICE"]);
 const PUBLIC_HOSTS = new Set(["api.sibylline.group", "docs.sibylline.group"]);
 const CONTACT_ADDRESSES = new Set(["security@sibylline.group", "support@sibylline.group"]);
+// Published test vectors: signed public claims, whose JSON is token-shaped once base64url-encoded.
+const VECTOR_DIR = "tests/fixtures/mandate-vectors/";
 const SKIP = new Set(["bun.lock", "dist/gates.mjs", "dist/gates-lib.mjs", "dist/gates-core.mjs"]);
 
 const EXAMPLE_DOMAIN = /(^|\.)(example\.(com|org|net)|example|test|invalid|localhost)$/i;
@@ -126,6 +128,7 @@ const RULES: Rule[] = [
       ].join("|"),
       "g",
     ),
+    allow: (m, path) => path.startsWith(VECTOR_DIR) && m[0].startsWith("eyJ"),
   },
 ];
 

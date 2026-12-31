@@ -5,7 +5,6 @@
  */
 
 import type { MandateProofRef } from "../core/attestation";
-import { normalizeP256PublicJwk } from "../core/mandate-crypto";
 import { MANDATE_OFFLINE_PROOF_VERSION, verifyMandateOfflineProof, verifyMandateStamp } from "../core/mandate-verify";
 import type { CheckRunContext } from "./types";
 
@@ -30,13 +29,9 @@ const rejected = (detail: string): PinnedMandate => ({ ok: false, code: "mandate
 
 export async function verifyPinnedMandate(doc: unknown, pins: MandatePins, terms: MandateTerms, ctx: CheckRunContext): Promise<PinnedMandate> {
   if (isRecord(doc) && doc.version === MANDATE_OFFLINE_PROOF_VERSION) {
-    const root = normalizeP256PublicJwk(isRecord(doc.root) ? doc.root.public_key_jwk : undefined);
-    const keys = isRecord(pins.jwks) && Array.isArray(pins.jwks.keys) ? pins.jwks.keys.map(normalizeP256PublicJwk) : [];
-    if (root === null || !keys.some((key) => key?.x === root.x && key.y === root.y)) {
-      return rejected("Mandate proof rejected (untrusted_root): its root key is not in the pinned key set");
-    }
+    const enrolledRootKeys: ReadonlyArray<unknown> = isRecord(pins.jwks) && Array.isArray(pins.jwks.keys) ? pins.jwks.keys : [];
     const now = ctx.env.GATES_MANDATE_NOW !== undefined ? Number(ctx.env.GATES_MANDATE_NOW) : undefined;
-    const res = await verifyMandateOfflineProof(doc, { ...terms, ...(now !== undefined && Number.isFinite(now) ? { now } : {}) });
+    const res = await verifyMandateOfflineProof(doc, { ...terms, enrolledRootKeys, ...(now !== undefined && Number.isFinite(now) ? { now } : {}) });
     if (!res.ok) return rejected(`Mandate proof rejected (${res.code}): ${res.detail}`);
     const proof = { chain_digest: res.chainDigest, root_digest: res.rootDigest, scope: res.coveredBy ?? res.scopes[0]!, depth: res.depth };
     return { ok: true, proof: { kind: MANDATE_OFFLINE_PROOF_VERSION, ...proof }, delegated: res.depth > 0 };

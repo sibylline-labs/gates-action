@@ -47,12 +47,56 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 **Fix:** Add the owning pack to `packs:` in `gates.yaml` or fix the check ID spelling.
 
 ### `attestation_invalid`
-**Cause:** An attestation JSON document is missing required `gate-attestation@2` fields or carries an invalid schema or `subject_sha`.
+**Cause:** An attestation JSON document is missing required `gate-attestation@2` or `@3` fields, has an unknown `@3` field, or carries an invalid schema or `subject_sha`. A signed-record verifier also gives this for an `@2` record, which has no signature.
 **Fix:** Regenerate the attestation using `gates eval --out <file>`.
 
 ### `attestation_tampered`
 **Cause:** Recomputed `evidence_sha`, `attestation_sha`, or `bundle_sha` does not match the recorded digest.
 **Fix:** Do not hand-edit emitted attestations; re-run `gates eval` to produce a fresh content-addressed bundle.
+
+### `signature_invalid`
+**Cause:** A `gate-attestation@3` signature, or the token or Mandate beside it, does not verify, or its signed claims are not about the record. A decision made on anything but a value from `verifySignedAttestation()` gives this too. When signing, the key or the signature could not be used.
+**Fix:** Sign the check again. Do not edit, copy or re-serialise a verified record before asking `attestedSkip()`.
+
+### `signer_untrusted`
+**Cause:** The signature is well formed, but its signer has not earned the tier it claims: a key, issuer, organisation, workflow or root key that is not pinned, a run on an unprotected or pull request ref, or a Mandate without a `ci:attest` scope for this repository, pack and tier.
+**Fix:** Pin the signer, or sign from a pinned workflow on a protected branch. See [Who is trusted](ARCHITECTURE.md#who-is-trusted).
+
+### `expired`
+**Cause:** The record is past its expiry, older than its tier allows, or dated in the future, or its token or Mandate was not valid when it was signed.
+**Fix:** Run and sign the check again.
+
+### `check_mismatch`
+**Cause:** The record is for another check or pack.
+**Fix:** Look records up by check ID and pack.
+
+### `inputs_sha_mismatch`
+**Cause:** A file the check reads, or the check's own definition, changed since the record was signed.
+**Fix:** None needed: the check runs.
+
+### `env_digest_mismatch`
+**Cause:** The platform, a declared runtime's version or an allowlisted variable differs from the signed run.
+**Fix:** None needed: the check runs. To share results, use the same runtime versions in both places.
+
+### `tier_too_low`
+**Cause:** The record is genuine, and its tier is below the one required.
+**Fix:** Sign from a higher tier, or let the check run.
+
+### `verdict_not_pass`
+**Cause:** The record is genuine, and it says the check failed or was waived.
+**Fix:** Fix the check. Only a pass can stand in for a run.
+
+### `dirty_tree`
+**Cause:** The working tree does not match `HEAD`, before or after the check ran, or the command did not start at the repository root. The message names the first difference.
+**Fix:** Commit or remove the change, including files hidden by an untracked `.gitignore`. A check that writes into the tree must write to an ignored path.
+
+### `inputs_unresolved`
+**Cause:** A check's `inputs` could not be resolved: no `inputs`, a glob that matches nothing, a package outside the workspace, no lockfile, a dependency or link to files that are not tracked inputs, a runtime with no exact version, or another platform than declared.
+**Fix:** Correct the declaration the message names. See [Declaring `inputs`](PACKS.md#declaring-inputs).
+
+### `oidc_token_unavailable`
+**Cause:** The job could not get an OIDC token from GitHub Actions.
+**Fix:** Give the job `permissions: id-token: write`. Pull requests from forks cannot have it.
 
 ### `check_failed`
 **Cause:** A `shell` check exited non-zero or its executable could not be found.

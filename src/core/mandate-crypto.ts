@@ -111,6 +111,8 @@ export function parseCompactJws(raw: unknown, maxLength = MAX_JWS_LENGTH): Parse
     return null;
   }
   if (!isRecord(header) || !isRecord(payload) || typeof header.alg !== "string") return null;
+  // RFC 7515 section 4.1.11: a critical extension this code does not know must be refused.
+  if (header.crit !== undefined) return null;
   if (header.typ !== undefined && typeof header.typ !== "string") return null;
   if (header.kid !== undefined && typeof header.kid !== "string") return null;
   return {
