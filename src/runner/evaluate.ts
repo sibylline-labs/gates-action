@@ -27,7 +27,7 @@ import { addressedRun } from "./check-address";
 import { runHttpProbeCheck } from "./http-probe-check";
 import { runMandateVerifyCheck } from "./mandate-check";
 import { MONOTONE_PACK, runMonotoneCheck } from "./monotone-check";
-import { describeSkip, preflightChecks } from "./preflight";
+import { describeMiss, describeSkip, preflightChecks } from "./preflight";
 import { runReceiptVerifyCheck } from "./receipt-check";
 import { resolvePlan, type EvaluateGatesOptions } from "./resolve-plan";
 import { runShellCheck } from "./shell-check";
@@ -143,9 +143,13 @@ export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
       } else {
         result = await executeCheckDefinition(entry.def, cfg, runCtx);
       }
-      if (outcome !== undefined && !isAttestedSkip(outcome) && outcome.prior !== undefined && result.verdict !== "pass") {
+      const missed = outcome !== undefined && !isAttestedSkip(outcome) ? outcome : undefined;
+      if (missed !== undefined) {
+        result = { ...result, evidence: { ...result.evidence, summary: `${describeMiss(missed)} — ${result.evidence.summary}` } };
+      }
+      if (missed?.prior !== undefined && result.verdict !== "pass") {
         mismatches.push(req.check_id);
-        const detail = `attestation_audit_mismatch: record ${outcome.prior.attestation_sha} says pass at ${outcome.prior.subject_sha}`;
+        const detail = `attestation_audit_mismatch: record ${missed.prior.attestation_sha} says pass at ${missed.prior.subject_sha}`;
         result = { verdict: "fail", evidence: { ...result.evidence, summary: `${detail}\n${result.evidence.summary}` } };
       }
     }

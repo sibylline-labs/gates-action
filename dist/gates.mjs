@@ -23739,6 +23739,7 @@ var REASONS = [
 ];
 var CHANGED_PATHS_MAX = 10;
 var describeSkip = (skip) => `SKIP (attested ${skip.verified_tier.split(":")[0]}) from ${skip.attested_from} record ${skip.attestation_sha}`;
+var describeMiss = (missed) => `RUN (${missed.reason}${missed.changed_paths !== undefined ? `: ${missed.changed_paths.join(", ")}` : ""})`;
 var miss = (reason, extra = {}) => ({ action: "run", reason, ...extra });
 function loadTrust(resolved, baseRef) {
   const path = resolved.policy?.attestation_trust;
@@ -24681,9 +24682,13 @@ async function runGates(options) {
       } else {
         result = await executeCheckDefinition(entry.def, cfg, runCtx);
       }
-      if (outcome !== undefined && !isAttestedSkip(outcome) && outcome.prior !== undefined && result.verdict !== "pass") {
+      const missed = outcome !== undefined && !isAttestedSkip(outcome) ? outcome : undefined;
+      if (missed !== undefined) {
+        result = { ...result, evidence: { ...result.evidence, summary: `${describeMiss(missed)} — ${result.evidence.summary}` } };
+      }
+      if (missed?.prior !== undefined && result.verdict !== "pass") {
         mismatches.push(req.check_id);
-        const detail = `attestation_audit_mismatch: record ${outcome.prior.attestation_sha} says pass at ${outcome.prior.subject_sha}`;
+        const detail = `attestation_audit_mismatch: record ${missed.prior.attestation_sha} says pass at ${missed.prior.subject_sha}`;
         result = { verdict: "fail", evidence: { ...result.evidence, summary: `${detail}
 ${result.evidence.summary}` } };
       }

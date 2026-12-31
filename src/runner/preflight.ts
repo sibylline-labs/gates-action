@@ -52,6 +52,9 @@ export interface PreflightOptions {
 export const describeSkip = (skip: AttestedSkip): string =>
   `SKIP (attested ${skip.verified_tier.split(":")[0]}) from ${skip.attested_from} record ${skip.attestation_sha}`;
 
+export const describeMiss = (missed: Miss): string =>
+  `RUN (${missed.reason}${missed.changed_paths !== undefined ? `: ${missed.changed_paths.join(", ")}` : ""})`;
+
 const miss = (reason: MissReason, extra: Omit<Miss, "action" | "reason"> = {}): Miss => ({ action: "run", reason, ...extra });
 
 /** The pinned signers. Only a base ref's copy counts, so a change cannot name its own signer. */

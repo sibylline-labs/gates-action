@@ -79,6 +79,7 @@ describe("gates plan and eval --skip-attested", () => {
     write(fx.repo, "app/test.js", "process.exit(0); // edited\n");
     git(fx.repo, "commit", "-q", "-am", "edit");
     expect((await planned())["unit/app"]!).toMatchObject({ reason: "inputs_sha_mismatch", changed_paths: ["app/test.js"] });
+    expect((await run("eval", ["--skip-attested", records()])).out).toContain("RUN (inputs_sha_mismatch: app/test.js)");
   });
 
   // admits: integration: a change that edits the trust file or the policy must not get to name its own signer.
