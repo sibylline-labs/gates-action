@@ -116,7 +116,7 @@ The comparison covers the policy, its packs, vocabularies and signing keys. It d
 
 ## 4. `gate-attestation@3` (signed, addressed by inputs)
 
-`gate-attestation@2` says what a check found on one commit. `gate-attestation@3` also says which inputs and environment it saw, so the result can stand for a later commit that changes neither. `gates eval --sign-key` makes these records, and `gates plan` and `gates eval --skip-attested` act on them where the policy allows.
+`gate-attestation@2` says what a check found on one commit. `gate-attestation@3` also says which inputs and environment it saw, so the result can stand for a later commit that changes neither. `gates eval --sign-key` makes these records, and `gates plan` and `gates eval --skip-attested` act on them where the policy allows. `gates plan --json` gives each such check its `inputs_sha` and `env_digest`, so a runner that keeps its key outside the checkout can build the record itself.
 
 ### The record
 

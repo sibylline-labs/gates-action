@@ -13,6 +13,9 @@ export interface PlannedCheck {
   /** A miss reason, or `attested`. */
   readonly reason: string;
   readonly sampled: boolean;
+  /** What a record of this check is matched on. Absent when no record could stand in for it. */
+  readonly inputs_sha?: string;
+  readonly env_digest?: string;
   readonly detail?: string;
   readonly changed_paths?: ReadonlyArray<string>;
 }
@@ -31,10 +34,15 @@ export async function planGates(
 ): Promise<GatesPlan> {
   if (options.hosted !== undefined) assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
-  const { outcomes, warnings } = await preflightChecks(resolved, options);
+  const { outcomes, addresses, warnings } = await preflightChecks(resolved, options);
   const checks = resolved.plan.map((req): PlannedCheck => {
     const outcome = outcomes.get(req.check_id)!;
-    const base = { check_id: req.check_id, pack: req.pack };
+    const address = addresses.get(req.check_id);
+    const base = {
+      check_id: req.check_id,
+      pack: req.pack,
+      ...(address !== undefined ? { inputs_sha: address.inputs_sha, env_digest: address.env_digest } : {}),
+    };
     if (isAttestedSkip(outcome)) return { ...base, decision: "skip", reason: "attested", sampled: false, detail: describeSkip(outcome) };
     const { reason, detail, changed_paths } = outcome;
     return {

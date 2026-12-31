@@ -73,6 +73,16 @@ describe("gates plan and eval --skip-attested", () => {
     expect(evaluated.out).toContain("SKIP (attested tier-c)");
   });
 
+  // admits: integration: a runner that signs elsewhere needs the address a record of this check would carry, and
+  // must get none for a check the policy never lets a record stand in for.
+  test("names the address of each check a record could stand in for", async () => {
+    await sign(POLICY("{ min_tier: tier-c }"));
+    const { inputs_sha, env_digest } = JSON.parse(readFileSync(join(records(), "a.json"), "utf8")).attestations[0];
+    const checks = Object.fromEntries((JSON.parse((await run("plan")).out) as GatesPlan).checks.map((c) => [c.check_id, c]));
+    expect(checks["unit/app"]!).toMatchObject({ reason: "not_attested", inputs_sha, env_digest });
+    expect(checks["unit/lib"]!).toEqual({ check_id: "unit/lib", pack: "fixture@1", decision: "run", reason: "no_skip_policy", sampled: false });
+  });
+
   // admits: integration: an edited input must run again and name the file that changed.
   test("an edited input runs, and the changed path is named", async () => {
     await sign();
