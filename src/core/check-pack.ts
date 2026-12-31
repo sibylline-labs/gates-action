@@ -6,6 +6,7 @@
  */
 
 import { parseDocument } from "yaml";
+import { SIGNING_ENV_RE, validateCheckInputs, type CheckInputs } from "./check-inputs";
 import { GatesError } from "./errors";
 import { GATE_NAME_RE, validateReceiptOptions, type ReceiptSharedOptions } from "./receipt-config";
 
@@ -26,6 +27,7 @@ export interface ShellCheckDefinition extends BaseCheckDefinition {
   readonly run?: string;
   readonly cwd?: string;
   readonly env_allowlist?: ReadonlyArray<string>;
+  readonly inputs?: CheckInputs;
 }
 
 export interface AstGrepCheckDefinition extends BaseCheckDefinition {
@@ -143,6 +145,7 @@ function validateCheck(raw: unknown, idx: number): CheckDefinition {
     ...(timeout_ms !== undefined ? { timeout_ms } : {}),
   };
 
+  if (raw.inputs !== undefined && raw.kind !== "shell") throw new GatesError("pack_invalid", `${ctx}.inputs is only for shell checks`);
   switch (raw.kind) {
     case "shell": {
       const command = optStringArray(raw, "command", ctx);
@@ -152,6 +155,7 @@ function validateCheck(raw: unknown, idx: number): CheckDefinition {
       }
       const cwd = optString(raw, "cwd", ctx);
       const env_allowlist = optStringArray(raw, "env_allowlist", ctx);
+      if (raw.inputs !== undefined && env_allowlist?.some((name) => SIGNING_ENV_RE.test(name))) throw new GatesError("pack_invalid", `${ctx}.env_allowlist must not pass the signing token to the check`);
       return {
         ...base,
         kind: "shell",
@@ -159,6 +163,7 @@ function validateCheck(raw: unknown, idx: number): CheckDefinition {
         ...(run !== undefined ? { run } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
         ...(env_allowlist !== undefined ? { env_allowlist } : {}),
+        ...(raw.inputs !== undefined ? { inputs: validateCheckInputs(raw.inputs, `${ctx}.inputs`) } : {}),
       };
     }
     case "ast-grep": {

@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import {
   base64UrlEncode,
   canonicalJson,
@@ -8,7 +6,9 @@ import {
   sha256Base64Url,
   utf8Encode,
 } from "../../src/core/canonical";
-import { verifyMandateOfflineProof, verifyMandateStamp } from "../../src/core/mandate-verify";
+import { type VerifyMandateProofOptions, verifyMandateOfflineProof, verifyMandateStamp } from "../../src/core/mandate-verify";
+import offlineVectors from "../fixtures/mandate-vectors/offline-v1.json";
+import stampVectors from "../fixtures/mandate-vectors/stamp-v1.json";
 
 async function createSignedTestProof(options?: { exp?: number; linkExp?: number; linkScope?: string }) {
   const rootPair = (await crypto.subtle.generateKey(
@@ -95,6 +95,7 @@ describe("core/mandate-verify", () => {
     const ok = await verifyMandateOfflineProof(proof, {
       expectedRpId: rpId,
       expectedOrigin: origin,
+      enrolledRootKeys: [proof.root.public_key_jwk],
       now: 1760000100,
       requiredScope: "mandate:work:admin?work_ref=github:acme/repo/pull/7",
     });
@@ -108,6 +109,7 @@ describe("core/mandate-verify", () => {
     const expired = await verifyMandateOfflineProof(proof, {
       expectedRpId: rpId,
       expectedOrigin: origin,
+      enrolledRootKeys: [proof.root.public_key_jwk],
       now: 1760002000,
     });
     expect(expired.ok).toBe(false);
@@ -120,6 +122,7 @@ describe("core/mandate-verify", () => {
     const widened = await verifyMandateOfflineProof(widenedBundle.proof, {
       expectedRpId: widenedBundle.rpId,
       expectedOrigin: widenedBundle.origin,
+      enrolledRootKeys: [widenedBundle.proof.root.public_key_jwk],
       now: 1760000100,
     });
     expect(widened.ok).toBe(false);
@@ -175,44 +178,19 @@ describe("core/mandate-verify", () => {
     expect(mismatch).toEqual({ verified: false, reason: "stamp_mismatch" });
   });
 
-  // admits: boundary-io: cross-checks live Mandate Spec v1 golden vectors when sibling mandate checkout is present locally.
-  test("verifies sibling mandate golden vectors when present", async () => {
-    const candidates = [
-      process.env.MANDATE_VECTORS_DIR,
-      resolve(process.cwd(), "../../../../mandate/vectors"),
-      resolve(process.cwd(), "../../../mandate/vectors"),
-      resolve(process.cwd(), "../mandate/vectors"),
-    ].filter((p): p is string => typeof p === "string");
-    const vecDir = candidates.find((d) => existsSync(resolve(d, "offline-v1.json")));
-    if (vecDir === undefined) {
-      if (process.env.REQUIRE_REAL_REPOS === "1") {
-        throw new Error("REQUIRE_REAL_REPOS=1 set, but mandate/vectors not found");
-      }
-      return;
+  // admits: boundary-io: signatures and refusals made by another implementation of the same spec, whose codes this verifier must match.
+  test("agrees with the published Mandate vectors", async () => {
+    const wrong: Array<string> = [];
+    for (const c of offlineVectors.cases) {
+      const res = await verifyMandateOfflineProof(c.proof, c.options as VerifyMandateProofOptions);
+      const got = res.ok ? "ok" : res.code;
+      const want = c.expect.ok ? "ok" : (c.expect as { code?: string }).code;
+      if (got !== want) wrong.push(`${c.id}: ${got}, want ${want}`);
     }
-
-    const offline = JSON.parse(readFileSync(resolve(vecDir, "offline-v1.json"), "utf8")) as {
-      cases: Array<{ id: string; proof: unknown; options: Record<string, unknown>; expect: { ok: boolean } }>;
-    };
-    for (const c of offline.cases) {
-      const res = await verifyMandateOfflineProof(c.proof, {
-        ...(typeof c.options.expectedRpId === "string" ? { expectedRpId: c.options.expectedRpId } : {}),
-        ...(typeof c.options.expectedOrigin === "string" ? { expectedOrigin: c.options.expectedOrigin } : {}),
-        ...(typeof c.options.requiredScope === "string" ? { requiredScope: c.options.requiredScope } : {}),
-        ...(typeof c.options.now === "number" ? { now: c.options.now } : {}),
-      });
-      expect(res.ok).toBe(c.expect.ok);
+    for (const c of stampVectors.cases) {
+      const res = await verifyMandateStamp(c.stamp, c.jwks, c.options);
+      if (res.verified !== c.expect.verified) wrong.push(`${c.id}: ${res.verified}`);
     }
-
-    const stamps = JSON.parse(readFileSync(resolve(vecDir, "stamp-v1.json"), "utf8")) as {
-      cases: Array<{ id: string; stamp: unknown; jwks: unknown; options: Record<string, unknown>; expect: { verified: boolean } }>;
-    };
-    for (const c of stamps.cases) {
-      const res = await verifyMandateStamp(c.stamp, c.jwks, {
-        ...(typeof c.options.expectedOrgId === "string" ? { expectedOrgId: c.options.expectedOrgId } : {}),
-        ...(typeof c.options.expectedIssuer === "string" ? { expectedIssuer: c.options.expectedIssuer } : {}),
-      });
-      expect(res.verified).toBe(c.expect.verified);
-    }
+    expect(wrong).toEqual([]);
   });
 });

@@ -116,16 +116,47 @@ The comparison covers the policy, its packs, vocabularies and signing keys. It d
 
 ## 4. `gate-attestation@3` (signed, addressed by inputs)
 
-`gate-attestation@2` says what a check found on one commit. `gate-attestation@3` also says which inputs and environment it saw, so the result can stand for a later commit that changes neither. No command signs, reads or skips on `@3` records yet: the library exports the contract only (`src/core/attestation-v3.ts`, `src/core/attestation-inputs.ts`).
+`gate-attestation@2` says what a check found on one commit. `gate-attestation@3` also says which inputs and environment it saw, so the result can stand for a later commit that changes neither. The library signs and verifies these records. No `gates` command does yet, and no policy can ask for a skip.
 
-- **`inputs_sha`**: SHA-256 of canonical JSON `{ schema: "gate-inputs@1", check, files }`. `check` is the check's definition. `files` is a list of `[path, git blob id]` pairs sorted by UTF-16 code unit. An empty list, a repeated path or a path outside the repository is refused.
+### The record
+
+- **`inputs_sha`**: SHA-256 of canonical JSON `{ schema: "gate-inputs@1", check, files }`. `check` is the check's definition. `files` is a list of `[path, git file mode, git blob id]` entries sorted by path in UTF-16 code units. The mode is there because a `chmod` leaves the blob id unchanged. An empty list, a repeated path or a path outside the repository is refused.
 - **`env_digest`**: SHA-256 of canonical JSON `{ schema: "gate-env@1", os_arch, runtimes, env }`. `os_arch` is a normalised pair such as `linux-x64`; kernel and distribution versions are left out. `runtimes` holds the exact version of each runtime the check declares. `env` holds each allowlisted variable, with `null` for unset.
 - **`attestation_sha`** covers the record except its times, evidence body and signature. The signed claims bind `signed_at` and `expires_at` as `iat` and `exp`.
-- **`signature.jws`** is a compact ES256 JWS with `typ: "gate-attestation+jws"`. A verifier takes the runner class from the key it already trusts, and refuses a record whose claimed `runner_class` differs.
-- **`parseAttestationV3()`** refuses unknown fields and recomputes both digests. It does not check the signature: a parsed record is well formed, not trusted.
-- **Clean trees**: compare file contents and modes with `HEAD` before and after the check. `git status` misses edits hidden by index flags, local excludes, local git config or a restored timestamp.
+- **`signature.jws`** is a compact ES256 JWS with `typ: "gate-attestation+jws"`.
+- **`signature.credential`** shows whose key signed: `{ kind: "oidc-token@1", token, jwk }` or `{ kind: "mandate-proof@1", proof }`. It is absent when the verifier already pins the key.
 
-`tests/attested-ci/` holds a prototype of the whole loop and test-only fakes. `rules/no-test-imports.yml` keeps both out of `src/` and `bin/`.
+### Who is trusted
+
+`verifySignedAttestation(raw, trust)` derives the tier from the credential and the keys in `trust`. The record's own `runner_class` has to agree and grants nothing. A part missing from `trust` trusts nobody, and anything unverified is `tier-d`, which never skips.
+
+| Tier | Earned by | Oldest accepted record |
+| --- | --- | --- |
+| `tier-a:hermetic-sandbox` | A key in the pinned issuer key set, with the pinned `iss` and `org_id`, and a `demeter_run_id` claim | 7 days |
+| `tier-b:oidc-runner` | A GitHub Actions OIDC token from a pinned workflow on a protected ref, or a Mandate from an `adminRootKeys` root with `tier=tier-b` | 7 days |
+| `tier-c:local-delegated` | A `mandate-proof@1` from an `enrolledRootKeys` root with `tier=tier-c` | 24 hours |
+
+- **OIDC**: the token's audience is the [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278) thumbprint URI of the signing key, so it is useless with any other key or service. `repository` and `job_workflow_ref` must equal one pin exactly, and a pin names `refs/heads/` or `refs/tags/`, never a pull request ref or a pattern. The run's ref must be protected (`ref_protected`), its event must be `push`, `schedule` or `workflow_dispatch`, and its `sha` must be the record's `subject_sha`.
+- **A pull request run never earns Tier-B**, even when it calls a pinned reusable workflow: the pull request's code runs in the job that can ask for the token. On a branch with no protection, `ref_protected` is `"false"` and Tier-B is out of reach.
+- **A workflow shared from another repository**: the token does not say whether that workflow's own ref is protected, so the pin vouches for it. A run on any protected branch of `repository` may call it, so protect only branches whose code is reviewed.
+- **Mandates**: the scope is `ci:attest?repo=<owner/name>&pack=<pack>&tier=<tier>`, with exactly these three parameters. A scope that leaves one out or adds another grants nothing. An offline Mandate cannot be revoked, so its root may last at most 8 hours.
+- Tokens and Mandates are judged at the time the record says it was signed, because a token lives five minutes. A stolen key can backdate a record to when its Mandate was live, and the maximum age bounds how long that works.
+
+### Skipping
+
+`attestedSkip(verified, target)` compares the check, pack, both digests, minimum tier and verdict. `VerifiedSignedAttestation` and `AttestedSkip` are branded types that only `src/core/attestation-verify.ts` makes; `rules/gates-skip-requires-verified-brand.yml` refuses casts and hand-written skips elsewhere, and a run-time registry refuses copies. Code that acts on a skip must ask `isAttestedSkip()`.
+
+### Signing
+
+`attestCheck()` runs a `shell` check that declares [`inputs`](PACKS.md#declaring-inputs) and signs the result, pass or fail.
+
+- The files, their modes and the list of files must equal `HEAD` before and after the run. `git status` misses edits hidden by index flags, local excludes, local git config, a restored timestamp or an untracked `.gitignore`, so the files themselves are listed and hashed, and only an ignore rule that `HEAD` holds may excuse an extra file. Submodules and clean filters such as Git LFS cannot be sealed this way and are refused.
+- The check sees `PATH`, `HOME` and the variables it allowlists. The locale is fixed.
+- The signer is built after the run, so a token does not expire while the check works.
+
+What this does not see: files a tracked `.gitignore` covers (`node_modules` included, so sign from a fresh install), a program on `PATH` that `runtime` does not name, an import that reaches outside the declared inputs, and an edit made and undone while the check runs.
+
+`tests/attested-ci/` joins the parts into a whole loop with test-only authorities. `rules/no-test-imports.yml` keeps both out of `src/` and `bin/`.
 
 ## 5. v1 & v2 Coexistence in `action.yml`
 

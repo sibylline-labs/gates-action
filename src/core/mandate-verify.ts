@@ -8,6 +8,7 @@ import { canonicalJson, sha256Base64Url } from "./canonical";
 import {
   importP256VerifyKey,
   normalizeP256PublicJwk,
+  type P256PublicJwk,
   parseCompactJws,
   verifyCompactEs256Jws,
   verifyWebAuthnAssertion,
@@ -29,6 +30,14 @@ const isNonNegInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 
 export interface VerifyMandateProofOptions {
+  /**
+   * Public keys allowed to sign a root. A proof carries its own root key, so a valid signature does not say
+   * whose it is: any other root is refused with `root_key_not_enrolled`. With neither this nor
+   * `allowUnenrolledRoot`, every root is refused.
+   */
+  readonly enrolledRootKeys?: ReadonlyArray<unknown>;
+  /** Accept a root signed by any key. Use it only where the result grants nothing. Ignored when `enrolledRootKeys` is set. */
+  readonly allowUnenrolledRoot?: boolean;
   readonly requiredScope?: string;
   readonly expectedRpId?: string;
   readonly expectedOrigin?: string;
@@ -43,8 +52,27 @@ export type VerifyMandateProofResult =
       readonly depth: number;
       readonly scopes: ReadonlyArray<string>;
       readonly coveredBy: string | null;
+      readonly rootKey: P256PublicJwk;
+      readonly rootIat: number;
+      readonly rootExp: number;
+      /** The key the last holder in the chain signs with, when the chain names one. */
+      readonly holderKey: P256PublicJwk | null;
     }
   | { readonly ok: false; readonly code: string; readonly detail: string };
+
+function rootKeyProblem(root: P256PublicJwk, options: VerifyMandateProofOptions): string | null {
+  const enrolled = options.enrolledRootKeys;
+  if (enrolled === undefined) {
+    return options.allowUnenrolledRoot === true ? null : "No enrolled root keys are configured: set enrolledRootKeys";
+  }
+  const match =
+    Array.isArray(enrolled) &&
+    enrolled.some((raw) => {
+      const key = normalizeP256PublicJwk(raw);
+      return key !== null && key.x === root.x && key.y === root.y;
+    });
+  return match ? null : "The Mandate root was not signed by an enrolled key";
+}
 
 export async function verifyMandateOfflineProof(
   proof: unknown,
@@ -104,6 +132,10 @@ export async function verifyMandateOfflineProof(
     },
   );
   if (!waRes.ok) return waRes;
+  const rootKey = normalizeP256PublicJwk(root.public_key_jwk);
+  if (rootKey === null) return { ok: false, code: "invalid_public_key", detail: "Invalid root P-256 public key" };
+  const unenrolled = rootKeyProblem(rootKey, options);
+  if (unenrolled !== null) return { ok: false, code: "root_key_not_enrolled", detail: unenrolled };
   if (linksRaw.length > req.max_depth) {
     return { ok: false, code: "depth_exceeded", detail: "Delegation chain exceeds root max_depth" };
   }
@@ -171,7 +203,18 @@ export async function verifyMandateOfflineProof(
     }
   }
   const chainDigest = await sha256Base64Url(canonicalJson(digests));
-  return { ok: true, rootDigest, chainDigest, depth: linksRaw.length, scopes: parent.scopes, coveredBy };
+  return {
+    ok: true,
+    rootDigest,
+    chainDigest,
+    depth: linksRaw.length,
+    scopes: parent.scopes,
+    coveredBy,
+    rootKey,
+    rootIat: req.iat,
+    rootExp: req.exp,
+    holderKey: normalizeP256PublicJwk(parent.cnfJwk),
+  };
 }
 
 export type VerifyMandateStampResult =

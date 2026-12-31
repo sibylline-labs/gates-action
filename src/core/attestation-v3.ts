@@ -12,6 +12,7 @@ import {
   type GateAttestationEvidence,
   type MandateProofRef,
 } from "./attestation";
+import { credentialProblem, type AttestationCredential } from "./attestation-credential";
 import { compareCodeUnits } from "./attestation-inputs";
 import { canonicalJson, sha256Hex } from "./canonical";
 import { CHECK_ID_RE, PACK_REF_RE } from "./check-pack";
@@ -22,6 +23,8 @@ import { redact, redactDeep } from "./redact";
 export const GATE_ATTESTATION_V3_SCHEMA = "gate-attestation@3" as const;
 export const GATE_ATTESTATION_BUNDLE_V3_SCHEMA = "gate-attestation-bundle@3" as const;
 export const ATTESTATION_JWS_TYP = "gate-attestation+jws" as const;
+/** Longest canonical JSON a signed record may have. */
+export const ATTESTATION_MAX_CHARS = 1_048_576;
 export const RUNNER_CLASSES = ["tier-a:hermetic-sandbox", "tier-b:oidc-runner", "tier-c:local-delegated"] as const;
 export type RunnerClass = (typeof RUNNER_CLASSES)[number];
 
@@ -30,6 +33,8 @@ export interface AttestationSignature {
   /** Compact JWS with `typ: "gate-attestation+jws"` over {@link AttestationClaims}. */
   readonly jws: string;
   readonly mandate_proof?: MandateProofRef;
+  /** Shows whose key signed. Absent when the verifier already pins the key. */
+  readonly credential?: AttestationCredential;
 }
 
 /** A record before signing. It has no `signature`, so it is not a {@link GateAttestationV3}. */
@@ -74,6 +79,8 @@ export interface AttestationClaims {
   readonly iss: string;
   readonly org_id?: string;
   readonly mandate_chain_digest?: string;
+  /** The Demeter run that produced a Tier-A record. */
+  readonly demeter_run_id?: string;
 }
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -86,7 +93,7 @@ const REQUIRED_KEYS = [
   "attestation_sha", "signed_at", "expires_at", "actor", "evidence", "signature",
 ] as const;
 const ALLOWED_KEYS: ReadonlySet<string> = new Set([...REQUIRED_KEYS, "policy_sha"]);
-const SIGNATURE_KEYS: ReadonlySet<string> = new Set(["alg", "jws", "mandate_proof"]);
+const SIGNATURE_KEYS: ReadonlySet<string> = new Set(["alg", "jws", "mandate_proof", "credential"]);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const matches = (v: unknown, re: RegExp): boolean => typeof v === "string" && re.test(v);
@@ -181,7 +188,7 @@ export async function emitAttestationV3(input: EmitAttestationV3Input): Promise<
 /** The claims a signer signs for a record. */
 export function attestationClaims(
   record: UnsignedGateAttestationV3,
-  signer: Pick<AttestationClaims, "iss" | "runner_class" | "org_id" | "mandate_chain_digest">,
+  signer: Pick<AttestationClaims, "iss" | "runner_class" | "org_id" | "mandate_chain_digest" | "demeter_run_id">,
 ): AttestationClaims {
   const iat = parseUtcSeconds(record.signed_at);
   const exp = parseUtcSeconds(record.expires_at);
@@ -200,6 +207,7 @@ export function attestationClaims(
     iss: signer.iss,
     ...(signer.org_id !== undefined ? { org_id: signer.org_id } : {}),
     ...(signer.mandate_chain_digest !== undefined ? { mandate_chain_digest: signer.mandate_chain_digest } : {}),
+    ...(signer.demeter_run_id !== undefined ? { demeter_run_id: signer.demeter_run_id } : {}),
   };
 }
 
@@ -225,8 +233,8 @@ export type ParseAttestationV3Result =
 export async function parseAttestationV3(raw: unknown): Promise<ParseAttestationV3Result> {
   const invalid = (detail: string): ParseAttestationV3Result => ({ ok: false, code: "attestation_invalid", detail });
   if (!isRecord(raw)) return invalid("Expected an object");
-  const unknownKey = Object.keys(raw).find((key) => !ALLOWED_KEYS.has(key));
-  if (unknownKey !== undefined) return invalid(`Unknown field ${JSON.stringify(unknownKey)}`);
+  // The name is the sender's text, so it is not repeated.
+  if (Object.keys(raw).some((key) => !ALLOWED_KEYS.has(key))) return invalid("The record has an unknown field");
   const problem = shapeProblem(raw);
   if (problem !== null) return invalid(problem);
   const sig = raw.signature;
@@ -237,6 +245,8 @@ export async function parseAttestationV3(raw: unknown): Promise<ParseAttestation
   if (sig.mandate_proof !== undefined && (!isRecord(sig.mandate_proof) || typeof sig.mandate_proof.chain_digest !== "string")) {
     return invalid("signature.mandate_proof needs a chain_digest");
   }
+  const badCredential = sig.credential === undefined ? null : credentialProblem(sig.credential);
+  if (badCredential !== null) return invalid(badCredential);
   const attestation = raw as unknown as GateAttestationV3;
   if ((await sha256Hex(canonicalJson(attestation.evidence))) !== attestation.evidence_sha) {
     return { ok: false, code: "attestation_tampered", detail: "evidence_sha does not match the evidence" };

@@ -16,6 +16,8 @@ export const INPUT_FILES_MAX = 100_000;
 export interface InputFile {
   /** Repository-relative path with `/` separators. */
   readonly path: string;
+  /** Git file mode: `100644`, `100755`, or `120000` for a symbolic link. */
+  readonly mode: string;
   /** Git blob object id of the committed content. */
   readonly blob_sha: string;
 }
@@ -29,6 +31,7 @@ export interface EnvProfile {
   readonly env: Readonly<Record<string, string | null>>;
 }
 
+const MODE_RE = /^(?:100644|100755|120000)$/;
 const BLOB_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const OS_ARCH_RE = /^(?:linux|darwin|windows)-(?:x64|arm64)$/;
 const VERSION_RE = /^[0-9]+(?:\.[0-9A-Za-z+-]+)+$/;
@@ -62,6 +65,9 @@ export async function computeInputsSha(input: {
     if (!isRepoRelative(file.path)) {
       throw new GatesError("attestation_invalid", `Input path must be repository-relative: ${JSON.stringify(file.path)}`);
     }
+    if (!MODE_RE.test(file.mode)) {
+      throw new GatesError("attestation_invalid", `Input ${file.path} must be a regular file or a symbolic link`);
+    }
     if (!BLOB_SHA_RE.test(file.blob_sha)) {
       throw new GatesError("attestation_invalid", `Input ${file.path} has a malformed git blob id`);
     }
@@ -73,7 +79,7 @@ export async function computeInputsSha(input: {
     canonicalJson({
       schema: GATE_INPUTS_SCHEMA,
       check: input.check,
-      files: sorted.map((file) => [file.path, file.blob_sha]),
+      files: sorted.map((file) => [file.path, file.mode, file.blob_sha]),
     }),
   );
 }
