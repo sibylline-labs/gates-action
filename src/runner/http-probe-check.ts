@@ -4,9 +4,11 @@
  * Security invariants:
  *  - Rejects insecure `http://` unless loopback (`localhost`, `127.0.0.1`, `[::1]`) or `allow_insecure_http: true`.
  *  - Handles redirects manually (max 5 hops) and strips Authorization/Cookie/auth headers on cross-origin redirect.
- *  - Bounds response body reads to 1 MiB and enforces per-check timeout.
+ *  - Bounds response body reads to 1 MiB and enforces the timeout on each hop, body included.
  */
 
+import { HeraHttp } from "@sibylline-labs/hera/http";
+import * as Effect from "effect/Effect";
 import type { AttestationDiagnostic } from "../core/attestation";
 import type { HttpProbeCheckDefinition } from "../core/check-pack";
 import type { CheckExecutionResult } from "./types";
@@ -34,37 +36,52 @@ function validateProbeUrl(rawUrl: string, allowInsecureHttp: boolean): URL | str
   return `Refusing insecure protocol "${parsed.protocol}" (use https:// or loopback)`;
 }
 
-async function readBoundedText(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
-  if (res.body === null) return { text: "", truncated: false };
-  const reader = res.body.getReader();
-  const chunks: Array<Uint8Array> = [];
-  let total = 0;
-  let truncated = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value === undefined) continue;
-      if (total + value.byteLength > maxBytes) {
-        chunks.push(value.subarray(0, maxBytes - total));
-        total = maxBytes;
-        truncated = true;
-        await reader.cancel();
-        break;
+interface ProbeReply {
+  readonly status: number;
+  readonly location: string | null;
+  readonly body: string;
+  readonly truncated: boolean;
+}
+
+/**
+ * One hop: a redirect comes back unread for the caller to re-validate, and a
+ * non-2xx status is an ordinary reply because `expect_status` judges it.
+ */
+function probeOnce(
+  url: string,
+  method: "GET" | "HEAD" | "POST",
+  headers: Readonly<Record<string, string>>,
+  timeoutMs: number,
+): Promise<ProbeReply> {
+  const exchange = HeraHttp.requestBytes({
+    url,
+    method,
+    headers,
+    timeoutMs,
+    maxBytes: MAX_RESPONSE_BYTES,
+    onMaxBytes: "truncate",
+    redirect: "manual",
+    allowRedirect: true,
+  }).pipe(
+    Effect.map((res): ProbeReply => ({
+      status: res.status,
+      location: res.headers.get("location"),
+      body: new TextDecoder().decode(res.bytes),
+      truncated: res.truncated,
+    })),
+    Effect.catch((error) => {
+      if (error.status === undefined || error.body === undefined) {
+        const timedOut = error._tag === "HeraHttpError" && error.reason === "Timeout";
+        const cause = error._tag === "HeraHttpError" ? error.cause : undefined;
+        const name = timedOut ? "TimeoutError" : cause instanceof Error ? cause.name : "NetworkError";
+        return Effect.fail(Object.assign(new Error(name), { name }));
       }
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.byteLength;
-  }
-  return { text: new TextDecoder("utf-8", { fatal: false }).decode(merged), truncated };
+      // The error carries the capped text only, so a body that fills the cap counts as truncated.
+      const truncated = new TextEncoder().encode(error.body).byteLength >= MAX_RESPONSE_BYTES;
+      return Effect.succeed<ProbeReply>({ status: error.status, location: null, body: error.body, truncated });
+    }),
+  );
+  return Effect.runPromise(exchange);
 }
 
 export async function runHttpProbeCheck(
@@ -89,19 +106,14 @@ export async function runHttpProbeCheck(
   const initialOrigin = initialUrl.origin;
   let currentUrl = initialUrl;
   let headers: Record<string, string> = { ...(check.headers ?? {}) };
-  let response: Response | undefined;
+  let response: ProbeReply;
   let redirects = 0;
 
   try {
     while (true) {
-      response = await fetch(currentUrl.toString(), {
-        method,
-        headers,
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      response = await probeOnce(currentUrl.toString(), method, headers, timeoutMs);
       if (response.status >= 300 && response.status < 400) {
-        const loc = response.headers.get("location");
+        const loc = response.location;
         if (loc === null || redirects >= MAX_REDIRECTS) break;
         const nextUrl = validateProbeUrl(new URL(loc, currentUrl).toString(), allowInsecure);
         if (typeof nextUrl === "string") {
@@ -139,7 +151,7 @@ export async function runHttpProbeCheck(
     };
   }
 
-  const { text: body, truncated } = await readBoundedText(response, MAX_RESPONSE_BYTES);
+  const { body, truncated } = response;
   const expectedStatuses = check.expect_status ?? [200];
   const diagnostics: Array<AttestationDiagnostic> = [];
 
@@ -148,6 +160,14 @@ export async function runHttpProbeCheck(
       code: "http_probe_failed",
       severity: "error",
       message: `Unexpected HTTP status ${response.status} (expected ${expectedStatuses.join(", ")})`,
+    });
+  }
+  // A redirect that is not followed has its body unread, so absence of a marker cannot be shown.
+  if (response.status >= 300 && response.status < 400 && (check.forbid_body_contains?.length ?? 0) > 0) {
+    diagnostics.push({
+      code: "http_probe_failed",
+      severity: "error",
+      message: `Cannot check forbidden markers on an unfollowed HTTP ${response.status} redirect`,
     });
   }
   const lowerBody = body.toLowerCase();

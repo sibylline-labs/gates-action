@@ -58,18 +58,22 @@
     "build": "bun run build:action && bun run build:lib",
     "typecheck": "bunx tsc --noEmit",
     "lint:ast-grep": "ast-grep scan && ast-grep test --skip-snapshot-tests",
+    "lint:pragma": "pragma lint . --strict",
     "lint:shell": "shellcheck -S warning scripts/*.sh",
     "lint:hygiene": "bun scripts/check-hygiene.ts",
     "lint:scrub": "bun scripts/scrub-check.ts --history",
     "test:bun": "bun test ./tests",
     "test:node": "node --test tests/node-smoke.test.mjs",
     "test": "bun run build && bun run test:bun && bun run test:node",
-    "ci": "bun run build && bun run typecheck && bun run lint:ast-grep && bun run lint:shell && bun run lint:hygiene && bun run lint:scrub && bun run test:bun && bun run test:node"
+    "ci": "bun scripts/ci.ts"
   },
   "dependencies": {
+    "@sibylline-labs/hera": "0.4.1",
+    "effect": "4.2.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@sibylline-labs/pragma": "2.0.0-alpha6",
     "@types/node": "24.10.1",
     "bun-types": "1.4.4",
     "typescript": "5.8.3"

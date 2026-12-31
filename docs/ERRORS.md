@@ -141,3 +141,40 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 ### `v1_token_missing`
 **Cause:** Hosted v1 mode was selected without setting the `token` input.
 **Fix:** Pass `token: ${{ secrets.GATES_TOKEN }}` for hosted v1 mode, or set `pack:` / `policy:` for zero-SaaS v2 mode.
+
+## Check diagnostic slugs
+
+These appear as `diagnostics[].code` on a failed `security-surface@1` or `dst-coverage@1` check (they are not process exit codes).
+
+### `ci-unreviewed-tag-deploy`
+**Cause:** A workflow triggers on `push: tags` (or an unfiltered `push`) and contains a deploy/release/publish job that lacks a protected job-level `environment:`, or the workflow has no main-ancestry step such as `git merge-base --is-ancestor HEAD origin/main`. Anyone able to push a tag on an unreviewed commit can reach production.
+**Fix:** Add `environment: <protected environment with required reviewers>` to every deploying job, and add a step that fails unless the tagged commit is an ancestor of `origin/main` (checkout with `fetch-depth: 0`).
+
+### `ci-unprotected-secret-workflow`
+**Cause:** A workflow triggered by `push` to anything other than a literal `main`/`master` allowlist, or by `pull_request`/`pull_request_target`, has a job that references `secrets.*` (other than `GITHUB_TOKEN`) or uses `secrets: inherit` without a job-level `environment:`. A throwaway branch can exfiltrate those secrets.
+**Fix:** Move the secret-reading job behind a protected `environment:`, restrict the trigger to `branches: [main]`, or drop the secret from the job.
+
+### `dst-input-unreadable`
+**Cause:** The obligations file or the `dst-attestation@1` file passed to `dst-coverage/obligations-covered` is missing, outside the repository, over 1 MiB, not valid JSON, lacks `obligations[]` / `results[]`, or carries a record that is not a valid `pragma-dst-obligation@1` / `dst-attestation@1` document. The check cannot verify coverage and fails closed.
+**Fix:** Regenerate both files (`pragma check --format json` for obligations, the DST runner for the attestation) and point `obligations` / `attestation` at them.
+
+### `dst-obligation-missing`
+**Cause:** An obligation has no result with the same `obligationId` in the attestation, so the property was never simulated for this change.
+**Fix:** Run the DST suite so it emits a result for every obligation, then commit or upload the fresh attestation.
+
+### `dst-seeds-insufficient`
+**Cause:** An obligation's attestation result ran fewer seeds (`seedsRun`) than the obligation's `minSeedsCi`.
+**Fix:** Re-run the DST suite with a seed budget of at least `minSeedsCi` for that obligation.
+
+### `dst-commit-mismatch`
+**Cause:** The attestation's `commitSha` is not the expected head commit (the `--sha` subject, or the `expected_sha` config), so the run is stale or was made for another commit.
+**Fix:** Re-run the DST suite on the current head commit and publish the new attestation.
+
+### `dst-status-not-pass`
+**Cause:** An obligation's attestation result reports a `status` other than `pass`, or a duplicate result for the same obligation does.
+**Fix:** Fix the violated invariant (replay it with the result's `shrunkCounterexample.reproCommand`) and re-run.
+
+### `ci-workflow-unparseable`
+**Cause:** A file under `.github/workflows/` is not valid YAML, has a non-mapping root, or exceeds 1 MiB, so the check cannot verify it and fails closed.
+**Fix:** Repair the workflow file.
+

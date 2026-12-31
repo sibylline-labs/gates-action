@@ -9,6 +9,7 @@ bun install --frozen-lockfile   # install dependencies respecting .npmrc
 bun run build                   # bundle dist/gates.mjs (Node >= 20 action bundle) + lib bundles
 bun run typecheck               # strict tsc --noEmit
 bun run lint:ast-grep           # plane boundary, exec-ban, and no-lookbehind rules + rule-tests
+bun run lint:pragma      # pragma.ts architecture rules
 bun run lint:shell              # shellcheck -S warning scripts/*.sh
 bun run lint:hygiene            # 300-LOC ceiling, layout, docs/ERRORS.md parity, action.yml safety
 bun run lint:scrub              # scan tree and full git history for private refs or leaked literals

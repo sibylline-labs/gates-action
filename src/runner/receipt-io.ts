@@ -6,6 +6,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { HeraHttp } from "@sibylline-labs/hera/http";
+import * as Effect from "effect/Effect";
 import { sha256Hex } from "../core/canonical";
 import type { ReceiptVerifyCheckDefinition } from "../core/check-pack";
 import {
@@ -21,6 +23,7 @@ import type { CheckRunContext, ReceiptCacheEntry } from "./types";
 
 const DEFAULT_STORE_TIMEOUT_MS = 20_000;
 const EVENT_FILE_MAX_BYTES = 256 * 1024;
+const REFUSAL_BODY_MAX_BYTES = 64 * 1024;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -123,40 +126,61 @@ export function loadLocalReceipts(absPath: string, cache: Map<string, ReceiptCac
   return put({ ok: true, collection: { receipts: all, invalidCount } });
 }
 
-async function readBoundedJson(
-  res: Response,
-  maxBytes: number,
-): Promise<{ readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly detail: string }> {
-  if (res.body === null) return { ok: false, detail: "Empty response body from receipt store" };
-  const reader = res.body.getReader();
-  const chunks: Array<Uint8Array> = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value === undefined) continue;
-      if (total + value.byteLength > maxBytes) {
-        await reader.cancel();
-        return { ok: false, detail: `Receipt store response exceeded ${maxBytes}-byte cap` };
-      }
-      chunks.push(value);
-      total += value.byteLength;
+type StoreReply =
+  | { readonly ok: true; readonly data: unknown }
+  | { readonly ok: false; readonly detail: string };
+
+function refusedRead(status: number, body: string): StoreReply {
+  let errCode = `http_${status}`;
+  if (new TextEncoder().encode(body).byteLength <= REFUSAL_BODY_MAX_BYTES) {
+    try {
+      const data = JSON.parse(body) as unknown;
+      if (isRecord(data) && typeof data.code === "string" && data.code.length > 0) errCode = data.code;
+    } catch {
+      // A refusal without a JSON body keeps the status-derived code.
     }
-  } finally {
-    reader.releaseLock();
   }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.byteLength;
-  }
-  try {
-    return { ok: true, data: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(merged)) as unknown };
-  } catch {
-    return { ok: false, detail: "Receipt store returned malformed JSON" };
-  }
+  return { ok: false, detail: `Receipt store refused read (HTTP ${status}, ${errCode})` };
+}
+
+/** One authenticated GET; a redirect is refused so the bearer reaches only the configured host. */
+function readReceiptStore(endpoint: string, token: string, timeoutMs: number): Promise<StoreReply> {
+  const exchange = HeraHttp.requestBytes({
+    url: endpoint,
+    headers: { authorization: `Bearer ${token}`, accept: "application/json, application/problem+json" },
+    redirect: "refuse",
+    timeoutMs,
+    maxBytes: RECEIPT_LISTING_MAX_BYTES,
+  }).pipe(
+    Effect.map((res): StoreReply => {
+      if (res.status !== 200) return refusedRead(res.status, new TextDecoder().decode(res.bytes));
+      if (res.byteLength === 0) return { ok: false, detail: "Receipt store returned malformed JSON" };
+      try {
+        return { ok: true, data: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(res.bytes)) as unknown };
+      } catch {
+        return { ok: false, detail: "Receipt store returned malformed JSON" };
+      }
+    }),
+    Effect.catch((error): Effect.Effect<StoreReply> => {
+      const { status } = error;
+      if (error._tag === "HeraHttpError" && error.reason === "RedirectRefused") {
+        return Effect.succeed({ ok: false, detail: `Refusing HTTP ${status} redirect on authenticated receipt store request` });
+      }
+      if (status !== undefined && status !== 200) return Effect.succeed(refusedRead(status, error.body ?? ""));
+      if (error._tag === "HeraHttpError" && error.reason === "PayloadTooLarge") {
+        return Effect.succeed({ ok: false, detail: `Receipt store response exceeded ${RECEIPT_LISTING_MAX_BYTES}-byte cap` });
+      }
+      const timedOut = error._tag === "HeraHttpError" && error.reason === "Timeout";
+      const cause = error._tag === "HeraHttpError" ? error.cause : undefined;
+      const name = timedOut ? "TimeoutError" : cause instanceof Error ? cause.name : "NetworkError";
+      return Effect.succeed({ ok: false, detail: `Receipt store request failed (${name})` });
+    }),
+  );
+  // A token that is not a legal header value rejects instead of failing typed.
+  return Effect.runPromise(exchange).catch((err: unknown) => ({
+    ok: false,
+    detail: `Receipt store request failed (${err instanceof Error ? err.name : "NetworkError"})`,
+  }));
 }
 
 export async function loadRemoteReceipts(
@@ -193,34 +217,7 @@ export async function loadRemoteReceipts(
           : "Missing receipt store bearer token (set GATES_RECEIPT_TOKEN or ERIS_YAKS_TOKEN)",
     });
   }
-  let res: Response;
-  try {
-    res = await fetch(endpoint, {
-      method: "GET",
-      headers: { authorization: `Bearer ${token}`, accept: "application/json, application/problem+json" },
-      redirect: "manual",
-      signal: AbortSignal.timeout(check.timeout_ms ?? DEFAULT_STORE_TIMEOUT_MS),
-    });
-  } catch (err) {
-    const name = err instanceof Error ? err.name : "NetworkError";
-    return put({ ok: false, code: "receipt_store_failed", detail: `Receipt store request failed (${name})` });
-  }
-  if (res.status >= 300 && res.status < 400) {
-    return put({
-      ok: false,
-      code: "receipt_store_failed",
-      detail: `Refusing HTTP ${res.status} redirect on authenticated receipt store request`,
-    });
-  }
-  if (res.status !== 200) {
-    let errCode = `http_${res.status}`;
-    const body = await readBoundedJson(res, 64 * 1024);
-    if (body.ok && isRecord(body.data) && typeof body.data.code === "string" && body.data.code.length > 0) {
-      errCode = body.data.code;
-    }
-    return put({ ok: false, code: "receipt_store_failed", detail: `Receipt store refused read (HTTP ${res.status}, ${errCode})` });
-  }
-  const body = await readBoundedJson(res, RECEIPT_LISTING_MAX_BYTES);
+  const body = await readReceiptStore(endpoint, token, check.timeout_ms ?? DEFAULT_STORE_TIMEOUT_MS);
   if (!body.ok) return put({ ok: false, code: "receipt_store_failed", detail: body.detail });
   const parsed = parseReceiptCollection(body.data, { expectedIssue: issue, requireContractEnvelope: true });
   if ("error" in parsed) return put({ ok: false, code: "receipt_store_failed", detail: parsed.error });
