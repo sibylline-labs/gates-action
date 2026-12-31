@@ -7,14 +7,22 @@ import { resolve } from "node:path";
 import { parseCheckPackYaml, type CheckPackV1 } from "../core/check-pack";
 import { GatesError } from "../core/errors";
 import type { CheckExecutionResult, CheckRunContext } from "../runner/types";
+import { DST_COVERAGE_PACK, DST_COVERAGE_PACK_ID, runDstCoverageHandler } from "./dst-coverage/index";
 import {
   LAUNCH_READINESS_PACK,
   LAUNCH_READINESS_PACK_ID,
   runLaunchReadinessHandler,
 } from "./launch-readiness/index";
+import {
+  SECURITY_SURFACE_PACK,
+  SECURITY_SURFACE_PACK_ID,
+  runSecuritySurfaceHandler,
+} from "./security-surface/index";
 
 const BUILTIN_PACKS: ReadonlyMap<string, CheckPackV1> = new Map([
   [LAUNCH_READINESS_PACK_ID, LAUNCH_READINESS_PACK],
+  [SECURITY_SURFACE_PACK_ID, SECURITY_SURFACE_PACK],
+  [DST_COVERAGE_PACK_ID, DST_COVERAGE_PACK],
 ]);
 
 export function listBuiltinPacks(): ReadonlyArray<CheckPackV1> {
@@ -48,6 +56,12 @@ export async function runBuiltinCheck(
 ): Promise<CheckExecutionResult> {
   if (handler.startsWith("launch-readiness/")) {
     return runLaunchReadinessHandler(handler, config, ctx);
+  }
+  if (handler.startsWith("security-surface/")) {
+    return runSecuritySurfaceHandler(handler, config, ctx);
+  }
+  if (handler.startsWith("dst-coverage/")) {
+    return runDstCoverageHandler(handler, config, ctx);
   }
   throw new GatesError("unknown_check", `Unknown built-in check handler "${handler}"`);
 }

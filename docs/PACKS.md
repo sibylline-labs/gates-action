@@ -46,6 +46,43 @@ config:
     forbid_body_contains: ["feature flag required", "waitlist only"]
 ```
 
+## Built-in Pack: `security-surface@1`
+
+Static checks over `.github/workflows/*.{yml,yaml}` (no network, no execution):
+
+```bash
+gates eval --pack security-surface@1
+```
+
+| Check | Fails when |
+|---|---|
+| `security-surface/ci-unreviewed-tag-deploy` | a workflow deploys on `push: tags` without a protected job-level `environment:` and a `git merge-base --is-ancestor` main-ancestry step |
+| `security-surface/ci-unprotected-secret-workflow` | a job triggered by arbitrary branch `push` or `pull_request` reads `secrets.*` (not `GITHUB_TOKEN`) without a protected `environment:` |
+
+The checks see that an `environment:` is declared, not whether the environment has required reviewers; configure protection in repository settings. A workflow that cannot be parsed fails closed. Diagnostic slugs are documented in [ERRORS.md](./ERRORS.md).
+
+## Built-in Pack: `dst-coverage@1`
+
+Cross-checks `pragma-dst-obligation@1` obligations against a `dst-attestation@1` run (no network, no execution):
+
+```bash
+gates eval --pack dst-coverage@1
+```
+
+| Check | Fails when |
+|---|---|
+| `dst-coverage/obligations-covered` | an obligation has no attestation result, ran fewer than `minSeedsCi` seeds, the attestation `commitSha` is not the expected head SHA, or a result's `status` is not `pass` |
+
+Config (via policy `config:`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `obligations` | `dst/obligations.json` | JSON with an `obligations[]` array (the `pragma check --format json` output) or a bare array |
+| `attestation` | `dst/attestation.json` | a `dst-attestation@1` document, bare or under an `attestation` key |
+| `expected_sha` | the evaluated subject SHA | the commit the attestation must be bound to |
+
+Paths resolve inside the repository. A missing, oversized, malformed, or wrong-schema input fails closed. Diagnostic slugs are documented in [ERRORS.md](./ERRORS.md).
+
 ## Authoring a Custom `check-pack@1`
 
 Create a local YAML file (e.g. `checks/security.yaml`) and load it via `--pack ./checks/security.yaml` or `gates.yaml` `packs:`:
