@@ -1,0 +1,36 @@
+# Test code holds fakes that sign and store without any trust check. Shipped code must not reach it.
+id: no-test-imports
+language: typescript
+severity: error
+message: src/ and bin/ must never import from tests/.
+note: docs/dev/LAYOUT.md
+files:
+  - src/**/*.ts
+  - bin/**/*.ts
+utils:
+  specifier:
+    any:
+      - inside:
+          any:
+            - kind: import_statement
+            - kind: export_statement
+            - kind: import_require_clause
+          field: source
+      - inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            field: arguments
+            has:
+              field: function
+              any:
+                - kind: import
+                - kind: identifier
+                  regex: ^require$
+rule:
+  any:
+    - kind: string
+    - kind: template_string
+  all:
+    - matches: specifier
+    - regex: ^["'`](\./)?(\.\./)+tests(/[^"'`]*)?["'`]

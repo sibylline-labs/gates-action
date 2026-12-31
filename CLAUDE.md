@@ -8,7 +8,7 @@
 bun install --frozen-lockfile   # install dependencies respecting .npmrc
 bun run build                   # bundle dist/gates.mjs (Node >= 20 action bundle) + lib bundles
 bun run typecheck               # strict tsc --noEmit
-bun run lint:ast-grep           # plane boundary, exec-ban, and no-lookbehind rules + rule-tests
+bun run lint:ast-grep           # plane boundary, exec-ban, no-lookbehind, and no-test-imports rules + rule-tests
 bun run lint:pragma      # pragma.ts architecture rules
 bun run lint:shell              # shellcheck -S warning scripts/*.sh
 bun run lint:hygiene            # 300-LOC ceiling, layout, docs/ERRORS.md parity, action.yml safety
@@ -21,7 +21,7 @@ bun run ci                      # run all gates end-to-end
 ## Architectural Rules
 
 - **Strict four-plane layout under `src/`**:
-  - `src/core/` — pure, runtime-agnostic schemas (`gate-attestation@2`, `check-pack@1`, `gates-policy@2`), secret redactor, glob matcher, and WebCrypto Mandate Spec v1 verifier. Never imports Node built-ins (`node:*` / bare builtins) or higher planes (enforced by `rules/core-no-io-imports.yml`).
+  - `src/core/` — pure, runtime-agnostic schemas (`gate-attestation@2`, `gate-attestation@3`, `check-pack@1`, `gates-policy@2`), secret redactor, glob matcher, and WebCrypto Mandate Spec v1 verifier. Never imports Node built-ins (`node:*` / bare builtins) or higher planes (enforced by `rules/core-no-io-imports.yml`).
   - `src/packs/` — built-in pack registry (`launch-readiness@1`) and YAML/JSON pack loader.
   - `src/runner/` — bounded argv-only subprocess execution (`shell: false`), check executors (`shell`, `ast-grep`, `http-probe`, `mandate-verify`), and `evaluateGates` orchestrator. Never uses `child_process.exec`/`execSync` or `{ shell: true }` (enforced by `rules/no-child-process-exec.yml`).
   - `src/cli/` + `bin/gates.ts` — thin CLI (`eval`, `packs`, `verify-attestation`).

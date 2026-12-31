@@ -1,4 +1,6 @@
 export * from "./attestation";
+export * from "./attestation-inputs";
+export * from "./attestation-v3";
 export * from "./canonical";
 export * from "./check-pack";
 export * from "./errors";

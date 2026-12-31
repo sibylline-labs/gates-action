@@ -114,14 +114,27 @@ A widening passes only under a Mandate whose signed scope names this act and thi
 
 The comparison covers the policy, its packs, vocabularies and signing keys. It does not read scripts or rule files that a check runs: protect those with a path rule.
 
-## 4. v1 & v2 Coexistence in `action.yml`
+## 4. `gate-attestation@3` (signed, addressed by inputs)
+
+`gate-attestation@2` says what a check found on one commit. `gate-attestation@3` also says which inputs and environment it saw, so the result can stand for a later commit that changes neither. No command signs, reads or skips on `@3` records yet: the library exports the contract only (`src/core/attestation-v3.ts`, `src/core/attestation-inputs.ts`).
+
+- **`inputs_sha`**: SHA-256 of canonical JSON `{ schema: "gate-inputs@1", check, files }`. `check` is the check's definition. `files` is a list of `[path, git blob id]` pairs sorted by UTF-16 code unit. An empty list, a repeated path or a path outside the repository is refused.
+- **`env_digest`**: SHA-256 of canonical JSON `{ schema: "gate-env@1", os_arch, runtimes, env }`. `os_arch` is a normalised pair such as `linux-x64`; kernel and distribution versions are left out. `runtimes` holds the exact version of each runtime the check declares. `env` holds each allowlisted variable, with `null` for unset.
+- **`attestation_sha`** covers the record except its times, evidence body and signature. The signed claims bind `signed_at` and `expires_at` as `iat` and `exp`.
+- **`signature.jws`** is a compact ES256 JWS with `typ: "gate-attestation+jws"`. A verifier takes the runner class from the key it already trusts, and refuses a record whose claimed `runner_class` differs.
+- **`parseAttestationV3()`** refuses unknown fields and recomputes both digests. It does not check the signature: a parsed record is well formed, not trusted.
+- **Clean trees**: compare file contents and modes with `HEAD` before and after the check. `git status` misses edits hidden by index flags, local excludes, local git config or a restored timestamp.
+
+`tests/attested-ci/` holds a prototype of the whole loop and test-only fakes. `rules/no-test-imports.yml` keeps both out of `src/` and `bin/`.
+
+## 5. v1 & v2 Coexistence in `action.yml`
 
 `scripts/resolve-mode.sh` selects mode cleanly from env-passed action inputs (zero `${{ inputs.* }}` shell interpolation):
 
 - `v2` mode runs when `mode: v2`, or `pack` / `policy` is set, or `token` is empty and `gates.yaml` exists. It executes `node "$GITHUB_ACTION_PATH/dist/gates.mjs" eval` directly with zero `eris` install; when `policy` is paired with `token` (and no local `receipts` path is set), `scripts/run-v2.sh` passes `api-url` as the fallback hosted receipt-store URL so `receipt:<gate>` policies run directly in v2 mode.
 - `v1` mode preserves the exact `scripts/install-eris.sh` + `eris gate ci` pipeline for existing callers passing `token` without `pack`/`policy`, failing closed if `token` is empty.
 
-## 5. `linear:extension` v1 PR Comment Formatter
+## 6. `linear:extension` v1 PR Comment Formatter
 
 `src/core/linear-extension.ts` implements Linear Reviews' open `linear:extension` v1 protocol as a pure, zero-dependency module:
 
