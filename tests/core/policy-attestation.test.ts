@@ -13,7 +13,7 @@ rules:
 `;
 
 describe("core/policy-attestation", () => {
-  // admits: security invariant: no tier-1 surface may accept a locally delegated signer.
+  // admits: algorithmic: no tier-1 surface may accept a locally delegated signer.
   test("refuses tier-c on every tier-1 surface", () => {
     for (const surface of TIER1_SURFACES) {
       expect(() => parseGatesPolicyYaml(policy(surface, "{ min_tier: tier-c }"))).toThrow("never accepts tier-c");
@@ -21,7 +21,7 @@ describe("core/policy-attestation", () => {
     expect(() => parseGatesPolicyYaml(policy("docs", "{ min_tier: tier-c }"))).not.toThrow();
   });
 
-  // admits: security invariant: a seed needs a CI run, so it cannot be built from a commit the author controls.
+  // admits: algorithmic: a seed needs a CI run, so it cannot be built from a commit the author controls.
   test("has no audit seed without a CI run, and samples every re-run", async () => {
     expect(auditSeedFromEnv({ GITHUB_SHA: "a".repeat(40) })).toBeNull();
     expect(auditSeedFromEnv({ GITHUB_RUN_ID: "a".repeat(40), GITHUB_RUN_ATTEMPT: "1" })).toBeNull();

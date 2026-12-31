@@ -81,7 +81,7 @@ describe("gates plan and eval --skip-attested", () => {
     expect((await planned())["unit/app"]!).toMatchObject({ reason: "inputs_sha_mismatch", changed_paths: ["app/test.js"] });
   });
 
-  // admits: security invariant: a change that edits the trust file or the policy must not get to name its own signer.
+  // admits: integration: a change that edits the trust file or the policy must not get to name its own signer.
   test("only the base ref pins signers", async () => {
     await sign();
     const unpinned = await cli(["plan", "--policy", "gates.yaml", "--skip-attested", records(), "--json"]);
@@ -134,7 +134,22 @@ describe("gates plan and eval --skip-attested", () => {
     expect((await planned())["unit/app"]!.reason).toBe("signature_invalid");
   });
 
-  // admits: security invariant: a sampled re-run that fails against a signed pass must fail the run loudly.
+  // admits: integration: another runtime version, and a signed failure, must each run the check under their own slug.
+  test("a drifted runtime and a signed failure both run", async () => {
+    await sign();
+    const drifted = join(root, "bin");
+    write(drifted, "node", "#!/bin/sh\necho v0.0.1\n");
+    spawnSync("chmod", ["+x", join(drifted, "node")]);
+    expect((await planned([], { PATH: `${drifted}:${process.env.PATH}` }))["unit/app"]!.reason).toBe("env_digest_mismatch");
+
+    write(fx.repo, "app/test.js", "process.exit(1);\n");
+    git(fx.repo, "commit", "-q", "-am", "break");
+    const failed = await run("eval", ["--check", "unit/app", "--sign-key", fx.keyPath, "--sign-proof", fx.proofPath, "--out", join(records(), "b.json")]);
+    expect(failed.code).toBe(1);
+    expect((await planned())["unit/app"]!.reason).toBe("verdict_not_pass");
+  });
+
+  // admits: integration: a sampled re-run that fails against a signed pass must fail the run loudly.
   test("audit mismatch exits non-zero with its diagnostic", async () => {
     await sign(POLICY("{ min_tier: tier-c, sample_rerun_rate: 1 }"));
     expect((await planned([], CI))["unit/app"]!).toMatchObject({ reason: "sampled_audit", sampled: true });
@@ -148,7 +163,7 @@ describe("gates plan and eval --skip-attested", () => {
     expect(audited.out).toContain("attestation_audit_mismatch");
   });
 
-  // admits: security invariant: widening what a policy accepts is a policy widening and fails the run that proposes it.
+  // admits: integration: widening what a policy accepts is a policy widening and fails the run that proposes it.
   test("adding accept_attestation fails the monotone check", async () => {
     fx = await buildPlanFixture(root, POLICY("{ no_skip: true }"));
     write(fx.repo, "gates.yaml", POLICY("{ min_tier: tier-c }"));

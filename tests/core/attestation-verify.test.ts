@@ -128,7 +128,7 @@ describe("core/attestation-verify", () => {
     expect(await tier({}, passkey.trust({ repository: "acme/other" }))).toBe(UNTRUSTED);
     expect(await tier(scope("repo=acme/repo&pack=other:1&tier=tier-c"))).toBe(UNTRUSTED);
     expect(await tier(scope("repo=acme/repo&pack=fixture:1"))).toBe(UNTRUSTED);
-    // admits: security invariant: a scope written `name@major` is not the ratified encoding and grants nothing.
+    // admits: algorithmic: a scope written `name@major` is not the ratified encoding and grants nothing.
     expect(await tier(scope("repo=acme/repo&pack=fixture@1&tier=tier-c"))).toBe(UNTRUSTED);
     for (const query of ["tier=tier-c", "repo=acme&pack=fixture:1&tier=tier-c", "repo=acme/repo&tier=tier-c", "repo=acme/repo&pack=fixture:1&tier=tier-c&branch=main"]) {
       expect([query, await tier(scope(query))]).toEqual([query, UNTRUSTED]);
