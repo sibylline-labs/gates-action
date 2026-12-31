@@ -222,3 +222,30 @@ These appear as `diagnostics[].code` on a failed `security-surface@1` or `dst-co
 **Cause:** A file under `.github/workflows/` is not valid YAML, has a non-mapping root, or exceeds 1 MiB, so the check cannot verify it and fails closed.
 **Fix:** Repair the workflow file.
 
+### `trust_invalid`
+
+The `attestation_trust` file is not the documented shape. Fix the file on the base branch. No check is skipped until it parses.
+
+### `trust_unpinned`
+
+No signer is pinned by the base ref, so no record can be believed. Pass `--base`, and put `attestation_trust` in the policy on that ref.
+
+### `not_attested`
+
+No record for this check was supplied. Pass the records with `--skip-attested`, or let the check run.
+
+### `no_skip_policy`
+
+The policy does not allow this check to be skipped. Add `accept_attestation` to every requirement naming it. Only `shell` checks with `inputs` can be skipped.
+
+### `signer_revoked`
+
+The record's signer is listed in `revoked`. Sign again with a signer that is still trusted.
+
+### `sampled_audit`
+
+The check has a valid record and was picked to run anyway. Nothing to do. A re-run of a workflow run picks every audited check.
+
+### `attestation_audit_mismatch`
+
+A check picked for audit did not pass, although a signed record says it did. Treat the record as flaky or forged: find the cause before revoking or trusting its signer.

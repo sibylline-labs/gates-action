@@ -8,7 +8,7 @@
 
 import type { MandateProofRef } from "./attestation";
 import { deriveProvenance, type AttestationTrust, type ProvenanceRefusal } from "./attestation-provenance";
-import { ATTESTATION_JWS_TYP, ATTESTATION_MAX_CHARS, claimsMatchAttestation, parseAttestationV3, RUNNER_CLASSES, type GateAttestationV3, type RunnerClass } from "./attestation-v3";
+import { ATTESTATION_JWS_TYP, ATTESTATION_MAX_CHARS, claimsMatchAttestation, parseAttestationV3, parseUtcSeconds, RUNNER_CLASSES, type GateAttestationV3, type RunnerClass } from "./attestation-v3";
 import { canonicalJson } from "./canonical";
 import type { GatesErrorCode } from "./errors";
 import { parseCompactJws, verifyCompactEs256Jws } from "./mandate-crypto";
@@ -51,6 +51,8 @@ export interface AttestationTarget {
   readonly inputs_sha: string;
   readonly env_digest: string;
   readonly min_tier: MinimumTier;
+  /** A limit shorter than the tier's own, counted from `signed_at` to `now` (epoch seconds). */
+  readonly max_age?: { readonly seconds: number; readonly now: number };
 }
 
 export interface AttestedSkip {
@@ -64,7 +66,7 @@ export interface AttestedRun {
   readonly action: "run";
   readonly reason: Extract<
     GatesErrorCode,
-    "signature_invalid" | "check_mismatch" | "inputs_sha_mismatch" | "env_digest_mismatch" | "tier_too_low" | "verdict_not_pass"
+    "signature_invalid" | "check_mismatch" | "inputs_sha_mismatch" | "env_digest_mismatch" | "tier_too_low" | "verdict_not_pass" | "expired"
   >;
 }
 
@@ -166,6 +168,9 @@ export function attestedSkip(verified: VerifiedSignedAttestation, target: Attest
   const floor = RUNNER_CLASSES.findIndex((name) => name.startsWith(`${target.min_tier}:`));
   if (RUNNER_CLASSES.indexOf(verified_tier) > floor) return run("tier_too_low");
   if (attestation.verdict !== "pass") return run("verdict_not_pass");
+  const age = target.max_age;
+  // Written so that a time that cannot be read, or a NaN limit, runs the check.
+  if (age !== undefined && !(age.now - (parseUtcSeconds(attestation.signed_at) ?? -Infinity) < age.seconds)) return run("expired");
   const skip = { action: "skip" as const, attested_from: attestation.subject_sha, attestation_sha: attestation.attestation_sha, verified_tier };
   return mint(skips, skip as AttestedSkip);
 }

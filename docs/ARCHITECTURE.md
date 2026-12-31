@@ -116,7 +116,7 @@ The comparison covers the policy, its packs, vocabularies and signing keys. It d
 
 ## 4. `gate-attestation@3` (signed, addressed by inputs)
 
-`gate-attestation@2` says what a check found on one commit. `gate-attestation@3` also says which inputs and environment it saw, so the result can stand for a later commit that changes neither. The library signs and verifies these records. No `gates` command does yet, and no policy can ask for a skip.
+`gate-attestation@2` says what a check found on one commit. `gate-attestation@3` also says which inputs and environment it saw, so the result can stand for a later commit that changes neither. `gates eval --sign-key` makes these records, and `gates plan` and `gates eval --skip-attested` act on them where the policy allows.
 
 ### The record
 
@@ -139,7 +139,7 @@ The comparison covers the policy, its packs, vocabularies and signing keys. It d
 - **OIDC**: the token's audience is the [RFC 9278](https://www.rfc-editor.org/rfc/rfc9278) thumbprint URI of the signing key, so it is useless with any other key or service. `repository` and `job_workflow_ref` must equal one pin exactly, and a pin names `refs/heads/` or `refs/tags/`, never a pull request ref or a pattern. The run's ref must be protected (`ref_protected`), its event must be `push`, `schedule` or `workflow_dispatch`, and its `sha` must be the record's `subject_sha`.
 - **A pull request run never earns Tier-B**, even when it calls a pinned reusable workflow: the pull request's code runs in the job that can ask for the token. On a branch with no protection, `ref_protected` is `"false"` and Tier-B is out of reach.
 - **A workflow shared from another repository**: the token does not say whether that workflow's own ref is protected, so the pin vouches for it. A run on any protected branch of `repository` may call it, so protect only branches whose code is reviewed.
-- **Mandates**: the scope is `ci:attest?repo=<owner/name>&pack=<pack>&tier=<tier>`, with exactly these three parameters. A scope that leaves one out or adds another grants nothing. An offline Mandate cannot be revoked, so its root may last at most 8 hours.
+- **Mandates**: the scope is `ci:attest?repo=<owner/name>&pack=<pack>&tier=<tier>`, with exactly these three parameters, and `<pack>` written `name:major` (pack `fixture@1` is `pack=fixture:1`). A scope that leaves one out or adds another grants nothing. An offline Mandate cannot be revoked, so its root may last at most 8 hours.
 - Tokens and Mandates are judged at the time the record says it was signed, because a token lives five minutes. A stolen key can backdate a record to when its Mandate was live, and the maximum age bounds how long that works.
 
 ### Skipping
@@ -156,7 +156,38 @@ The comparison covers the policy, its packs, vocabularies and signing keys. It d
 
 What this does not see: files a tracked `.gitignore` covers (`node_modules` included, so sign from a fresh install), a program on `PATH` that `runtime` does not name, an import that reaches outside the declared inputs, and an edit made and undone while the check runs.
 
-`tests/attested-ci/` joins the parts into a whole loop with test-only authorities. `rules/no-test-imports.yml` keeps both out of `src/` and `bin/`.
+`tests/attested-ci/` holds test-only authorities. `rules/no-test-imports.yml` keeps them out of `src/` and `bin/`.
+
+### The policy opt-in
+
+A check is skipped only when **every** requirement naming it carries `accept_attestation`:
+
+```yaml
+attestation_trust: .gates/trust.json
+rules:
+  - id: units
+    require:
+      - check: unit/app
+        accept_attestation:
+          min_tier: tier-b          # default
+          max_age_seconds: 86400    # optional, shorter than the tier's own limit
+          sample_rerun_rate: 0.05   # default 0
+          no_skip: false            # default
+```
+
+Requirements on one check merge to the strictest value of each field. A rule tagged `auth`, `secrets`, `migrations`, `signing` or `billing` in `when.surface` is refused if it accepts `tier-c`, and a run given one of those with `--surface` requires at least `tier-b`. Adding or loosening `accept_attestation`, or changing `attestation_trust` or the file it names, is a widening under `--base`.
+
+The trust file is `{ org_id?, issuer?, oidc?, mandate?, revoked? }`, shaped as `AttestationTrust`; `revoked` lists record digests, Mandate chain or root digests, or issuers. It is read from the base ref. **Without `--base`, or when the base ref has no policy, nothing is skipped.** No flag supplies a signer.
+
+### Preflight
+
+Every check is decided before any check runs. A verified failing record for the same inputs outweighs any pass. Each check that runs has one reason: `not_attested`, `no_skip_policy`, `trust_unpinned`, `inputs_sha_mismatch` (with up to ten changed paths, when the attested commit is in the clone), `env_digest_mismatch`, `tier_too_low`, `verdict_not_pass`, `expired`, `signer_revoked`, `signer_untrusted`, `signature_invalid`, `attestation_tampered`, `attestation_invalid`, `sampled_audit`, `dirty_tree` or `inputs_unresolved`. See [ERRORS](ERRORS.md).
+
+An untracked file that no tracked `.gitignore` covers makes the tree dirty, and that includes downloaded records: keep them outside the checkout or ignore their directory.
+
+### Audit sampling
+
+The coin is `HMAC-SHA256(seed, check_id, inputs_sha, subject_sha)`, with a seed made from `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and the optional `GATES_AUDIT_SEED` secret. The commit alone cannot make a seed. Outside a CI run, and on any re-run of a workflow run, every check with a sample rate above 0 runs, so a re-run is never a second draw. A sampled check that does not pass while a signed record says it did fails the run with `attestation_audit_mismatch`. A new push is a new workflow run and a new draw.
 
 ## 5. v1 & v2 Coexistence in `action.yml`
 

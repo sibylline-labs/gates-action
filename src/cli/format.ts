@@ -25,6 +25,7 @@ Usage:
 
 Commands:
   eval                 Evaluate check packs and/or gates.yaml policy and emit gate-attestation@2
+  plan                 Report which checks a run would skip or run, without running them
   packs                List built-in check packs and their checks
   verify-attestation   Verify content-addressed digests on a gate-attestation@2 JSON file
 
@@ -60,6 +61,10 @@ Options:
   --json                       Shorthand for --format json
   --github-step-summary <path> Append Markdown summary table to GitHub Actions step summary
   --github-output <path>       Write verdict, attestations_path, attestations_sha, and pr_comment_path outputs
+  --skip-attested <path>       Skip checks a signed record covers (needs --base and accept_attestation)
+  --sign-key <file|ephemeral>  Sign shell checks with inputs; --out then holds gate-attestation-bundle@3
+  --sign-proof <file>          mandate-proof@1 delegating to the key (default: GitHub Actions OIDC)
+  --sign-tier <tier-b|tier-c>  Tier the Mandate grants (default: tier-c)
   --help, -h                   Show eval help`;
 
 export const PACKS_HELP_TEXT = `Usage: gates packs [--json] [--help]
@@ -68,7 +73,8 @@ List all built-in check packs and their check definitions.`;
 
 export const VERIFY_HELP_TEXT = `Usage: gates verify-attestation <file> [--json] [--help]
 
-Recompute and verify evidence_sha, attestation_sha, and bundle_sha on a gate-attestation@2 file.`;
+Recompute and verify evidence_sha, attestation_sha, and bundle_sha on a gate-attestation@2 or @3 file.
+Signers are not verified here: gates eval --skip-attested does that against pinned keys.`;
 
 export interface FormatLinearPrCommentOptions {
   readonly agent?: LinearAgentId;

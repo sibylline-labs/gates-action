@@ -95,6 +95,62 @@ rules:
       - launch-readiness@1
 ```
 
+## Skipping checks that already passed
+
+A signed record can stand in for running a `shell` check whose inputs and environment have not changed. Nothing is skipped unless the base branch's policy says so (`accept_attestation`) and names whose signatures count (`attestation_trust`). See [ARCHITECTURE](docs/ARCHITECTURE.md#the-policy-opt-in).
+
+```bash
+# Sign each shell check that declares inputs (GitHub OIDC, or a key with --sign-proof)
+gates eval --policy gates.yaml --base origin/main --sign-key ephemeral --out "$RUNNER_TEMP/attestations.json"
+
+# Ask what would run, and why
+gates plan --policy gates.yaml --base origin/main --skip-attested "$RUNNER_TEMP/attestations.json" --explain
+
+# Run only what no record covers
+gates eval --policy gates.yaml --base origin/main --skip-attested "$RUNNER_TEMP/attestations.json"
+```
+
+To keep skipped checks from booting a runner, plan first and fan out over the matrix:
+
+```yaml
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.gates.outputs.run-matrix }}
+      count: ${{ steps.gates.outputs.run-count }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4   # however your records arrive
+        with: { name: attestations, path: "${{ runner.temp }}/attestations" }
+      - uses: sibylline-labs/gates-action@v2
+        id: gates
+        with:
+          mode: plan
+          policy: gates.yaml
+          base-ref: origin/${{ github.base_ref }}
+          attestations-in: ${{ runner.temp }}/attestations
+  checks:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # Run the one check. Passing the records again lets a sampled re-run report a mismatch.
+      - uses: actions/download-artifact@v4
+        with: { name: attestations, path: "${{ runner.temp }}/attestations" }
+      - uses: sibylline-labs/gates-action@v2
+        with:
+          policy: gates.yaml
+          base-ref: origin/${{ github.base_ref }}
+          check: ${{ matrix.check }}
+          attestations-in: ${{ runner.temp }}/attestations
+```
+
 ## Hosted Gates v1 Compatibility (`eris gate ci`)
 
 Existing v1 workflows continue working with zero changes. When `token` is provided without `pack` or `policy`, the action installs [eris](https://github.com/sibylline-labs/eris) (verifying `SHA256SUMS`) and executes `eris gate ci`:
@@ -143,6 +199,9 @@ jobs:
 | `base-ref` | no | `""` | Optional git base ref. Its policy judges the change, [widening that policy fails](docs/ARCHITECTURE.md#policy-changes-are-monotone), and path rules match the diff from it. Needs `fetch-depth: 0`. |
 | `labels` | no | `""` | Comma-separated PR labels for policy matching. |
 | `surface` | no | `""` | Comma-separated surface tags for policy matching. |
+| `check` | no | `""` | Comma-separated check IDs to run. |
+| `attestations-in` | no | `""` | Signed records that may skip checks (needs `base-ref`). |
+| `sign-key` | no | `""` | Private JWK file or `ephemeral`: sign shell checks with inputs. |
 
 ### v2 Outputs
 
@@ -152,6 +211,9 @@ jobs:
 | `attestations-path` | File path of the emitted `gate-attestation@2` bundle. |
 | `attestations-sha` | Content-addressed SHA-256 of the canonical attestation bundle. |
 | `pr-comment-path` | File path of the emitted Markdown + `linear:extension` v1 PR comment. |
+| `run-matrix`, `run-count` | Plan mode: the matrix of checks to run, and its size. |
+| `skipped-checks`, `sampled-checks` | Plan mode: JSON arrays of check IDs. |
+| `plan-sha` | Plan mode: SHA-256 of the plan. |
 
 ### Hosted Inputs (v1 `eris gate ci` & v2 Hosted Receipt Store)
 

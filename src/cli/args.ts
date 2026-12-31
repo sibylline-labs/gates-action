@@ -1,8 +1,10 @@
 /**
- * Strict CLI argument parser for `gates` (`eval`, `packs`, `verify-attestation`).
+ * Strict CLI argument parser for `gates` (`eval`, `plan`, `packs`, `verify-attestation`).
  */
 
 import { GatesError } from "../core/errors";
+import { splitFlag, takeValue } from "./args-flags";
+import { parsePlanArgs, type PlanCliArgs } from "./args-plan";
 
 export type EvalOutputFormat = "text" | "json" | "github" | "pr-comment";
 
@@ -32,6 +34,10 @@ export interface EvalCliArgs {
   readonly format: EvalOutputFormat;
   readonly githubStepSummary?: string;
   readonly githubOutput?: string;
+  readonly skipAttested?: string;
+  readonly signKey?: string;
+  readonly signProof?: string;
+  readonly signTier?: "tier-b" | "tier-c";
   readonly help: boolean;
 }
 
@@ -52,24 +58,9 @@ export type ParsedGatesArgs =
   | { readonly command: "help" }
   | { readonly command: "version" }
   | EvalCliArgs
+  | PlanCliArgs
   | PacksCliArgs
   | VerifyAttestationCliArgs;
-
-function takeValue(argv: ReadonlyArray<string>, index: number, flag: string, inlineVal?: string): { value: string; nextIndex: number } {
-  if (inlineVal !== undefined) return { value: inlineVal, nextIndex: index };
-  const next = argv[index + 1];
-  if (next === undefined || next.startsWith("--")) {
-    throw new GatesError("invalid_arguments", `Flag ${flag} requires a value`);
-  }
-  return { value: next, nextIndex: index + 1 };
-}
-
-function splitFlag(raw: string): { flag: string; inline?: string } {
-  if (!raw.startsWith("--")) return { flag: raw };
-  const eq = raw.indexOf("=");
-  if (eq === -1) return { flag: raw };
-  return { flag: raw.slice(0, eq), inline: raw.slice(eq + 1) };
-}
 
 function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCliArgs {
   let cwd = defaultCwd;
@@ -96,6 +87,7 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
   let format: EvalOutputFormat = "text";
   let githubStepSummary: string | undefined;
   let githubOutput: string | undefined;
+  const attested: { -readonly [K in "skipAttested" | "signKey" | "signProof" | "signTier"]?: EvalCliArgs[K] } = {};
 
   let i = 0;
   const readVal = (flag: string, inline?: string): string => {
@@ -192,11 +184,29 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
       case "--github-output":
         githubOutput = readVal(flag, inline);
         break;
+      case "--skip-attested":
+        attested.skipAttested = readVal(flag, inline);
+        break;
+      case "--sign-key":
+        attested.signKey = readVal(flag, inline);
+        break;
+      case "--sign-proof":
+        attested.signProof = readVal(flag, inline);
+        break;
+      case "--sign-tier": {
+        const tier = readVal(flag, inline);
+        if (tier !== "tier-b" && tier !== "tier-c") throw new GatesError("invalid_arguments", "--sign-tier must be tier-b or tier-c");
+        attested.signTier = tier;
+        break;
+      }
       default:
         throw new GatesError("invalid_arguments", `Unknown flag or positional argument: ${flag}`);
     }
   }
 
+  if (attested.signKey === undefined && (attested.signProof !== undefined || attested.signTier !== undefined)) {
+    throw new GatesError("invalid_arguments", "Flags --sign-proof and --sign-tier require --sign-key");
+  }
   if (model !== undefined && agent === undefined) {
     throw new GatesError("invalid_arguments", "Flag --model requires --agent");
   }
@@ -228,6 +238,7 @@ function parseEvalArgs(argv: ReadonlyArray<string>, defaultCwd: string): EvalCli
     ...(model !== undefined ? { model } : {}),
     ...(githubStepSummary !== undefined ? { githubStepSummary } : {}),
     ...(githubOutput !== undefined ? { githubOutput } : {}),
+    ...attested,
   };
 }
 
@@ -240,6 +251,7 @@ export function parseGatesArgs(argv: ReadonlyArray<string>, defaultCwd: string):
     return { command: "version" };
   }
   if (sub === "eval") return parseEvalArgs(rest, defaultCwd);
+  if (sub === "plan") return parsePlanArgs(rest, defaultCwd);
   if (sub === "packs") {
     let json = false;
     let help = false;

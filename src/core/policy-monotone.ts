@@ -7,6 +7,7 @@
 import { canonicalJson } from "./canonical";
 import type { CheckPackV1 } from "./check-pack";
 import type { GatesPolicyV2, PolicyMandateRequirement, PolicyReceiptRequirement, PolicyRule, PolicyRuleWhen } from "./policy";
+import { acceptanceByName, orderAcceptance } from "./policy-attestation";
 import { mergeReceiptOptions, type PolicyReceiptsConfig, type ReceiptSharedOptions } from "./receipt-config";
 import { classifyVocabulary } from "./vocabulary";
 
@@ -45,7 +46,7 @@ export function trustAnchorPaths(policy: GatesPolicyV2, packs: ReadonlyArray<Che
     ...policy.rules.flatMap((rule) => rule.require),
     ...packs.flatMap((pack) => pack.checks),
   ];
-  const paths = holders.map((h) => (h as { readonly jwks_path?: string } | undefined)?.jwks_path);
+  const paths = [...holders.map((h) => (h as { readonly jwks_path?: string } | undefined)?.jwks_path), policy.attestation_trust];
   return [...new Set(paths.filter((p): p is string => p !== undefined))];
 }
 
@@ -160,6 +161,10 @@ function classifyRequire(base: PolicyRule, head: PolicyRule, bDef: ReceiptShared
   const gained = minus(namedChecks(head), namedChecks(base));
   if (lost.length > 0) emit("require", "wider", `removed ${lost.join(", ")}`);
   if (gained.length > 0) emit("require", "tighter", `added ${gained.join(", ")}`);
+  const [accepted, accepts] = [acceptanceByName(base), acceptanceByName(head)];
+  for (const [name, before] of accepted) {
+    if (accepts.has(name)) emit(`accept_attestation ${name}`, orderAcceptance(before, accepts.get(name)), "accepted attestations changed");
+  }
 
   // One rule runs only its first mandate requirement, so base's list must stay a prefix of head's, apart from added pins.
   const mandates = (rule: PolicyRule) => rule.require.filter((req) => req.kind === "mandate");
@@ -247,6 +252,8 @@ export function classifyPolicy(base: PolicySide, head: PolicySide): ReadonlyArra
     emitFor("receipts")(field, orderField(kind, bDef[field], hDef[field]), `${String(bDef[field] ?? "unset")} -> ${String(hDef[field] ?? "unset")}`);
   }
   classifyPacks(base, head, emitFor("packs"));
+  const [bt, ht] = [base.policy.attestation_trust, head.policy.attestation_trust];
+  emitFor("policy")("attestation_trust", bt === ht ? "same" : ht === undefined ? "tighter" : "wider", `${bt ?? "unset"} -> ${ht ?? "unset"}`);
 
   const heads = new Map(head.policy.rules.map((rule) => [rule.id, rule]));
   const bases = new Map(base.policy.rules.map((rule) => [rule.id, rule]));

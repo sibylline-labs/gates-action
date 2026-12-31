@@ -12,13 +12,25 @@ inputs:
     required: false
     default: ""
   mode:
-    description: Execution mode (auto, v2, or v1). Defaults to v2 when pack/policy/gates.yaml is set, else v1.
+    description: Execution mode (auto, v2, v1, or plan to only report what would run). Defaults to v2 when pack/policy/gates.yaml is set, else v1.
     required: false
     default: auto
   working-directory:
     description: Repository directory to evaluate in v2 mode.
     required: false
     default: "."
+  check:
+    description: Optional comma-separated check IDs to run, such as one entry of run-matrix.
+    required: false
+    default: ""
+  attestations-in:
+    description: File or directory of signed gate-attestation@3 records that may skip checks. Needs base-ref and accept_attestation in the base policy. Keep it outside the checkout or in a gitignored directory.
+    required: false
+    default: ""
+  sign-key:
+    description: Sign shell checks with inputs, with a private JWK file or "ephemeral" (needs id-token write). attestations-out then holds the signed bundle.
+    required: false
+    default: ""
   attestations-out:
     description: Optional file path to write the canonical gate-attestation@2 JSON bundle.
     required: false
@@ -104,6 +116,21 @@ outputs:
   attestations-sha:
     description: Content-addressed SHA-256 digest of the gate-attestation@2 bundle in v2 mode.
     value: ${{ steps.eval-v2.outputs.attestations_sha }}
+  run-matrix:
+    description: 'Plan mode: {"include":[{"check","pack","reason","sampled"}]} for strategy.matrix. Guard the job with run-count, since GitHub refuses an empty matrix.'
+    value: ${{ steps.eval-v2.outputs.run-matrix }}
+  run-count:
+    description: "Plan mode: how many checks have to run."
+    value: ${{ steps.eval-v2.outputs.run-count }}
+  skipped-checks:
+    description: "Plan mode: JSON array of check ids a signed record covers."
+    value: ${{ steps.eval-v2.outputs.skipped-checks }}
+  sampled-checks:
+    description: "Plan mode: JSON array of covered check ids picked to run anyway."
+    value: ${{ steps.eval-v2.outputs.sampled-checks }}
+  plan-sha:
+    description: "Plan mode: SHA-256 of the plan."
+    value: ${{ steps.eval-v2.outputs.plan-sha }}
   pr-comment-path:
     description: Path to the written Markdown + linear:extension v1 PR comment file in v2 mode.
     value: ${{ steps.eval-v2.outputs.pr_comment_path }}
@@ -148,6 +175,10 @@ runs:
         GATES_PACK: ${{ inputs.pack }}
         GATES_POLICY: ${{ inputs.policy }}
         GATES_WORKDIR: ${{ inputs.working-directory }}
+        GATES_MODE: ${{ inputs.mode }}
+        GATES_CHECK: ${{ inputs.check }}
+        GATES_ATTESTATIONS_IN: ${{ inputs.attestations-in }}
+        GATES_SIGN_KEY: ${{ inputs.sign-key }}
         GATES_ATTESTATIONS_OUT: ${{ inputs.attestations-out }}
         GATES_PR_COMMENT_OUT: ${{ inputs.pr-comment-out }}
         GATES_AGENT: ${{ inputs.agent }}

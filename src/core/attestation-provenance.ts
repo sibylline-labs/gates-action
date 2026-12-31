@@ -118,7 +118,8 @@ async function fromMandate(record: GateAttestationV3, proof: unknown, trust: Att
   if (res.holderKey === null) return refuse("signer_untrusted", "The Mandate names no signing key");
   // Exact, not covering: a scope that leaves one out would grant every repository, pack or tier, and one
   // that adds a parameter sets a condition this verifier does not check.
-  const wanted = { repo: pins.repository, pack: record.pack, tier };
+  // A scope value cannot hold `@` in every Mandate grammar, so `name@major` is written `name:major`.
+  const wanted = { repo: pins.repository, pack: record.pack.replace("@", ":"), tier };
   const scope = res.scopes.find((raw) => {
     const parsed = parseMandateScope(raw);
     return parsed?.verb === "ci:attest" && parsed.params.size === 3 && Object.entries(wanted).every(([k, v]) => parsed.params.get(k) === v);
