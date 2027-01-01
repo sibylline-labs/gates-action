@@ -9019,13 +9019,23 @@ function walkWorkspaceFiles(root, dir = root, acc = []) {
   }
   return acc;
 }
+function findMergeBase(base, head, label, options) {
+  const res = runCommand(["git", "merge-base", "--all", "--end-of-options", base, head], { cwd: options.cwd, env: options.env, timeoutMs: 15000, raw: true });
+  const [sha, ...others] = res.status === 0 ? res.stdout.split(`
+`).filter(Boolean) : [];
+  if (sha === undefined)
+    return { ok: false, error: `No merge-base with ${label}; fetch full history (fetch-depth: 0) and pass a base ref that exists` };
+  if (others.length > 0)
+    return { ok: false, error: `${others.length + 1} merge-bases with ${label}, so the change has no single starting point. Merge ${label} into the change` };
+  return { ok: true, sha };
+}
 async function resolveGitContext(options) {
   const head = runCommand(["git", "rev-parse", "HEAD"], { cwd: options.cwd, env: options.env, timeoutMs: 1e4 });
   const isGitRepo = head.status === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim());
   let branch;
   let changedFiles;
   let subjectSha;
-  let diffFailed = false;
+  let diffError;
   let actor = options.actorOverride ?? options.env.GITHUB_ACTOR ?? "";
   if (isGitRepo) {
     subjectSha = head.stdout.trim();
@@ -9043,18 +9053,16 @@ async function resolveGitContext(options) {
       changedFiles = [...options.explicitFiles];
     } else if (options.baseRef !== undefined && options.baseRef.length > 0) {
       const target = options.headRef ?? "HEAD";
-      const diff = runCommand(["git", "diff", "--name-only", "--no-renames", "-z", `${options.baseRef}...${target}`], {
-        cwd: options.cwd,
-        env: options.env,
-        timeoutMs: 15000,
-        raw: true
-      });
-      diffFailed = diff.status !== 0;
-      changedFiles = !diffFailed ? diff.stdout.split("\x00").filter(Boolean) : [];
+      const fork = findMergeBase(options.baseRef, target, options.baseRef, options);
+      const diff = fork.ok ? runCommand(["git", "diff", "--name-only", "--no-renames", "-z", fork.sha, target, "--"], { cwd: options.cwd, env: options.env, timeoutMs: 15000, raw: true }) : undefined;
+      if (!fork.ok)
+        diffError = fork.error;
+      else if (diff?.status !== 0)
+        diffError = "git diff failed";
+      changedFiles = diff?.status === 0 ? diff.stdout.split("\x00").filter(Boolean) : [];
     } else {
-      const ls = runCommand(["git", "ls-files"], { cwd: options.cwd, env: options.env, timeoutMs: 15000 });
-      changedFiles = ls.status === 0 ? ls.stdout.split(`
-`).filter(Boolean) : [];
+      const ls = runCommand(["git", "ls-files", "-z"], { cwd: options.cwd, env: options.env, timeoutMs: 15000, raw: true });
+      changedFiles = ls.status === 0 ? ls.stdout.split("\x00").filter(Boolean) : [];
     }
   } else {
     changedFiles = options.explicitFiles !== undefined ? [...options.explicitFiles] : walkWorkspaceFiles(options.cwd).sort();
@@ -9068,7 +9076,7 @@ async function resolveGitContext(options) {
     subjectSha,
     ...branch !== undefined ? { branch } : {},
     changedFiles: [...new Set(changedFiles)].sort(),
-    diffFailed,
+    ...diffError !== undefined ? { diffError } : {},
     actor
   };
 }
@@ -22375,10 +22383,10 @@ function globToRegExp(rawPattern) {
     if (ch === "*") {
       if (pattern[i + 1] === "*") {
         if (pattern[i + 2] === "/") {
-          re += "(?:.*/)?";
+          re += "(?:[\\s\\S]*/)?";
           i += 3;
         } else {
-          re += ".*";
+          re += "[\\s\\S]*";
           i += 2;
         }
       } else {
@@ -24849,7 +24857,10 @@ function loadJudgingPolicy(source) {
     return local();
   const bar = sideAt(readTip, source.baseRef);
   const trustFiles = trustFilesOf(bar);
-  const fork = gitText(source, ["merge-base", tip, target], `No merge-base between ${source.baseRef} and ${source.headRef ?? "HEAD"}`).trim();
+  const found = findMergeBase(tip, target, source.baseRef, source);
+  if (!found.ok)
+    throw new GatesError("policy_base_unresolved", found.error);
+  const fork = found.sha;
   const readFork = fork === tip ? readTip : commitReader(source, fork, prefix);
   if (readFork(policyPath).kind === "absent")
     return { ...bar, trustFiles, deltas: [] };
@@ -24874,7 +24885,9 @@ async function resolvePlan(options) {
   const registerPack = (pack, trustFiles) => {
     loadedPacks.set(pack.pack, pack);
     for (const def of pack.checks) {
-      checkDefs.set(def.id, { pack: pack.pack, def, ...trustFiles !== undefined ? { trustFiles } : {} });
+      const keys = "jwks_path" in def ? def.jwks_path : undefined;
+      const held = keys !== undefined ? trustFiles?.get(keys) : undefined;
+      checkDefs.set(def.id, { pack: pack.pack, def, ...keys !== undefined && held !== undefined ? { trustFiles: new Map([[keys, held]]) } : {} });
     }
   };
   const judging = options.policyPath !== undefined ? loadJudgingPolicy({
@@ -24889,9 +24902,8 @@ async function resolvePlan(options) {
   const named = loadNamedPacks(options.packs ?? [], { cwd, env, ...options.baseRef !== undefined ? { baseRef: options.baseRef } : {} });
   for (const pack of [...named.adopted, ...judging?.packs ?? []])
     registerPack(pack);
-  const namedTrust = new Map([...judging?.trustFiles ?? [], ...named.trustFiles]);
   for (const pack of named.pinned)
-    registerPack(pack, namedTrust);
+    registerPack(pack, named.trustFiles);
   const explicitPacks = [...named.pinned, ...named.adopted];
   if (policy === undefined && explicitPacks.length === 0) {
     throw new GatesError("invalid_arguments", "Specify at least one --pack <ref> or --policy <file> (e.g. --pack launch-readiness@1)");
@@ -24904,8 +24916,8 @@ async function resolvePlan(options) {
     ...options.actor !== undefined ? { actorOverride: options.actor } : {},
     env
   });
-  if (policy !== undefined && gitCtx.diffFailed) {
-    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}; path rules would match nothing`);
+  if (policy !== undefined && gitCtx.diffError !== undefined) {
+    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}, and path rules would match nothing: ${gitCtx.diffError}`);
   }
   const requiredMap = new Map;
   if (policy !== undefined) {

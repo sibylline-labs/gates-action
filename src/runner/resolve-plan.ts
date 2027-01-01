@@ -15,8 +15,8 @@ export interface RegisteredCheck {
   readonly pack: string;
   readonly def: CheckDefinition;
   /**
-   * The base ref's key files for a check from a pack named on the command line. Any other check, and every waiver and
-   * skip, trusts `judging.trustFiles`, which a base policy alone fills.
+   * The base ref's copy of the key file this check names, for a pack named on the command line. Any other check, and
+   * every waiver and skip, trusts `judging.trustFiles`, which a base policy alone fills.
    */
   readonly trustFiles?: ReadonlyMap<string, string | null>;
 }
@@ -51,7 +51,9 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
   const registerPack = (pack: CheckPackV1, trustFiles?: RegisteredCheck["trustFiles"]): void => {
     loadedPacks.set(pack.pack, pack);
     for (const def of pack.checks) {
-      checkDefs.set(def.id, { pack: pack.pack, def, ...(trustFiles !== undefined ? { trustFiles } : {}) });
+      const keys = "jwks_path" in def ? def.jwks_path : undefined;
+      const held = keys !== undefined ? trustFiles?.get(keys) : undefined;
+      checkDefs.set(def.id, { pack: pack.pack, def, ...(keys !== undefined && held !== undefined ? { trustFiles: new Map([[keys, held]]) } : {}) });
     }
   };
 
@@ -71,8 +73,7 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
   const named = loadNamedPacks(options.packs ?? [], { cwd, env, ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}) });
   // The last definition of a check wins, so a pack only the change holds goes first and replaces nothing.
   for (const pack of [...named.adopted, ...(judging?.packs ?? [])]) registerPack(pack);
-  const namedTrust = new Map([...(judging?.trustFiles ?? []), ...named.trustFiles]);
-  for (const pack of named.pinned) registerPack(pack, namedTrust);
+  for (const pack of named.pinned) registerPack(pack, named.trustFiles);
   const explicitPacks = [...named.pinned, ...named.adopted];
 
   if (policy === undefined && explicitPacks.length === 0) {
@@ -91,8 +92,8 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
     env,
   });
 
-  if (policy !== undefined && gitCtx.diffFailed) {
-    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}; path rules would match nothing`);
+  if (policy !== undefined && gitCtx.diffError !== undefined) {
+    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}, and path rules would match nothing: ${gitCtx.diffError}`);
   }
 
   const requiredMap = new Map<string, ResolvedCheckRequirement>();

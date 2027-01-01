@@ -323,6 +323,16 @@ describe("integration/policy-base", () => {
     put(dir, { "gates.yaml": policy("clash.yaml", "held/deploy") });
     expect(await run({ packs: ["held.yaml"] })).toEqual(["held/deploy:held@1:fail"]);
 
+    // The check that names a key file reads it from the base; one that inherits the new policy's path reads the policy's own.
+    const inherits = pack("rest", "rest/deploy").replace(", jwks_path: .gates/jwks.json", "");
+    const both = `${pack("held", "held/deploy")}${inherits.split("\n")[3]}\n`;
+    const adopting = `schema: gates-policy@2\nreceipts: { jwks_path: .gates/jwks.json }\nrules:\n  - id: none\n    when: { paths: [none] }\n    require: [rest/deploy]\n`;
+    const shared = await pullRequest({ "gates.yaml": adopting, ".gates/jwks.json": keys }, null, { "held.yaml": pack("held", "held/deploy"), "rest.yaml": inherits, "both.yaml": both });
+    put(shared, { "proof.json": await stamp(stranger, scope) });
+    for (const packs of [["held.yaml", "rest.yaml"], ["both.yaml"]]) {
+      expect((await summary(shared, { packs })).map((row) => row.split(":").slice(0, 2).join(":"))).toEqual(["held/deploy:fail", "rest/deploy:pass"]);
+    }
+
     const shadow = "schema: check-pack@1\npack: shadow@1\nchecks:\n  - { id: policy/monotone, kind: shell, command: [\"true\"] }\n";
     const widened = await pullRequest({ "gates.yaml": WIDER, "shadow.yaml": shadow });
     expect(await summary(widened, { packs: ["shadow.yaml"] })).toEqual(["policy/monotone:fail:policy_widened"]);
@@ -350,6 +360,34 @@ describe("integration/policy-base", () => {
     // A built-in pack is not part of any change, so it needs no readable base.
     const builtin = await evaluateGates({ cwd: dir, packs: ["security-surface@1"], baseRef: "no-such-ref", env: PR_ENV });
     expect(builtin.verdict).toBe("pass");
+  });
+
+  // admits: boundary-io: git offers several merge-bases for a criss-cross history and prints only one, chosen by commit date.
+  test("a history with more than one merge-base refuses the run until the base is merged in", async () => {
+    const dir = await pullRequest({ "src/auth.ts": "changed\n" });
+    git(dir, "branch", "first");
+    git(dir, "checkout", "-q", "main");
+    put(dir, { "src/auth.ts": "fixed\n" });
+    git(dir, "commit", "-qam", "fix");
+    git(dir, "branch", "fixed");
+    git(dir, "merge", "-q", "-s", "ours", "-m", "main takes change", "first");
+    git(dir, "checkout", "-q", "change");
+    git(dir, "merge", "-q", "-s", "ours", "-m", "change takes fix", "fixed");
+    const refused = { code: "policy_base_unresolved", message: expect.stringContaining("Merge main into the change") };
+    await expect(evaluate(dir)).rejects.toMatchObject(refused);
+    const outside = join(root, "outside-criss-cross.yaml");
+    writeFileSync(outside, POLICY);
+    await expect(evaluate(dir, { policyPath: outside })).rejects.toMatchObject(refused);
+    git(dir, "merge", "-q", "-s", "ours", "-m", "merge main", "main");
+    expect(await summary(dir)).toEqual(["receipt/adversarial-review:fail:receipt_missing"]);
+  });
+
+  // admits: boundary-io: git allows a newline in a file name and quotes the name unless asked for raw output.
+  test("a file name with a newline matches the rule for its directory", async () => {
+    const dir = await pullRequest({ "src/auth/a\nb.ts": "x\n" }, POLICY.replace("src/auth.ts", "src/auth/**"));
+    const missing = ["receipt/adversarial-review:fail:receipt_missing"];
+    expect(await summary(dir)).toEqual(missing);
+    expect(await summary(dir, { baseRef: "" })).toEqual(missing);
   });
 
   // admits: integration: a pack's key file and the policy's share one path here; only a policy on the base ref may say whose waiver counts.

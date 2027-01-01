@@ -12,7 +12,7 @@ import { GatesError } from "../core/errors";
 import { parseGatesPolicyYaml, type GatesPolicyV2 } from "../core/policy";
 import { classifyPolicy, governedPaths, packTrustPaths, trustAnchorPaths, type FileState, type PolicyDelta, type PolicySide } from "../core/policy-monotone";
 import { getBuiltinPack, loadCheckPack } from "../packs/index";
-import { runCommand } from "./exec";
+import { findMergeBase, runCommand } from "./exec";
 
 export interface JudgingPolicy {
   readonly policy: GatesPolicyV2;
@@ -190,7 +190,9 @@ export function loadJudgingPolicy(source: PolicySource): JudgingPolicy {
   const bar = sideAt(readTip, source.baseRef);
   const trustFiles = trustFilesOf(bar);
 
-  const fork = gitText(source, ["merge-base", tip, target], `No merge-base between ${source.baseRef} and ${source.headRef ?? "HEAD"}`).trim();
+  const found = findMergeBase(tip, target, source.baseRef, source);
+  if (!found.ok) throw new GatesError("policy_base_unresolved", found.error);
+  const fork = found.sha;
   const readFork = fork === tip ? readTip : commitReader(source, fork, prefix);
   if (readFork(policyPath).kind === "absent") return { ...bar, trustFiles, deltas: [] };
   const before = sideAt(readFork, "the merge-base");

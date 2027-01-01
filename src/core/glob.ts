@@ -2,7 +2,7 @@
  * Pure deterministic glob matcher for gates-policy@2 `when.paths` and `when.branches`.
  *
  * Supports:
- *  - `**` (zero or more path segments)
+ *  - `**` (zero or more path segments; a name may hold a newline)
  *  - `*` (any characters except `/`)
  *  - `?` (single non-`/` character)
  *  - `{a,b,c}` simple brace alternation
@@ -41,10 +41,10 @@ function globToRegExp(rawPattern: string): RegExp {
     if (ch === "*") {
       if (pattern[i + 1] === "*") {
         if (pattern[i + 2] === "/") {
-          re += "(?:.*/)?";
+          re += "(?:[\\s\\S]*/)?";
           i += 3;
         } else {
-          re += ".*";
+          re += "[\\s\\S]*";
           i += 2;
         }
       } else {
