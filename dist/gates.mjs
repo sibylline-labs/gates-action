@@ -24871,10 +24871,10 @@ async function resolvePlan(options) {
   const env = options.env ?? process.env;
   const loadedPacks = new Map;
   const checkDefs = new Map;
-  const registerPack = (pack) => {
+  const registerPack = (pack, trustFiles) => {
     loadedPacks.set(pack.pack, pack);
     for (const def of pack.checks) {
-      checkDefs.set(def.id, { pack: pack.pack, def });
+      checkDefs.set(def.id, { pack: pack.pack, def, ...trustFiles !== undefined ? { trustFiles } : {} });
     }
   };
   const judging = options.policyPath !== undefined ? loadJudgingPolicy({
@@ -24887,8 +24887,11 @@ async function resolvePlan(options) {
   const policy = judging?.policy;
   const policySha = policy !== undefined ? await policySha256(policy) : undefined;
   const named = loadNamedPacks(options.packs ?? [], { cwd, env, ...options.baseRef !== undefined ? { baseRef: options.baseRef } : {} });
-  for (const pack of [...named.adopted, ...judging?.packs ?? [], ...named.pinned])
+  for (const pack of [...named.adopted, ...judging?.packs ?? []])
     registerPack(pack);
+  const namedTrust = new Map([...judging?.trustFiles ?? [], ...named.trustFiles]);
+  for (const pack of named.pinned)
+    registerPack(pack, namedTrust);
   const explicitPacks = [...named.pinned, ...named.adopted];
   if (policy === undefined && explicitPacks.length === 0) {
     throw new GatesError("invalid_arguments", "Specify at least one --pack <ref> or --policy <file> (e.g. --pack launch-readiness@1)");
@@ -24918,7 +24921,7 @@ async function resolvePlan(options) {
   for (const pack of explicitPacks) {
     for (const check of pack.checks) {
       if (!requiredMap.has(check.id)) {
-        requiredMap.set(check.id, { check_id: check.id, pack: checkDefs.get(check.id).pack, rule_ids: [] });
+        requiredMap.set(check.id, { check_id: check.id, pack: pack.pack, rule_ids: [] });
       }
     }
   }
@@ -24926,9 +24929,11 @@ async function resolvePlan(options) {
   if (deltas.length > 0)
     requiredMap.set(MONOTONE_CHECK_ID, { check_id: MONOTONE_CHECK_ID, pack: MONOTONE_PACK, rule_ids: [] });
   const filterSet = options.checkFilter !== undefined && options.checkFilter.length > 0 ? new Set(options.checkFilter) : undefined;
-  const plan = [...requiredMap.values()].filter((req) => filterSet === undefined || filterSet.has(req.check_id)).sort((a, b) => a.check_id.localeCompare(b.check_id));
-  const packTrustFiles = new Map([...judging?.trustFiles ?? [], ...named.trustFiles]);
-  return { cwd, env, judging, packTrustFiles, policy, policySha, checkDefs, gitCtx, deltas, plan };
+  const plan = [...requiredMap.values()].filter((req) => filterSet === undefined || filterSet.has(req.check_id)).map((req) => {
+    const own = req.pack === MONOTONE_PACK || req.mandate !== undefined || req.receipt !== undefined;
+    return own ? req : { ...req, pack: checkDefs.get(req.check_id)?.pack ?? req.pack };
+  }).sort((a, b) => a.check_id.localeCompare(b.check_id));
+  return { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan };
 }
 
 // src/runner/evaluate.ts
@@ -24961,7 +24966,7 @@ async function runGates(options) {
   if (options.hosted !== undefined)
     assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
-  const { cwd, env, judging, packTrustFiles, policy, policySha, checkDefs, gitCtx, deltas, plan } = resolved;
+  const { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan } = resolved;
   const preflight = options.skipAttested !== undefined || options.hosted !== undefined ? await preflightChecks(resolved, options) : undefined;
   const signed = [];
   const mismatches = [];
@@ -24981,7 +24986,6 @@ async function runGates(options) {
     ...judging?.trustFiles !== undefined ? { trustFiles: judging.trustFiles } : {},
     env
   };
-  const packCtx = { ...runCtx, trustFiles: packTrustFiles };
   const attestations = [];
   for (const req of plan) {
     let result;
@@ -25011,7 +25015,7 @@ async function runGates(options) {
         const run = addressedRun(addressed, env);
         result = runShellCheck(run.check, { ...runCtx, env: run.env });
       } else {
-        result = await executeCheckDefinition(entry.def, cfg, packCtx);
+        result = await executeCheckDefinition(entry.def, cfg, entry.trustFiles !== undefined ? { ...runCtx, trustFiles: entry.trustFiles } : runCtx);
       }
       const missed = outcome !== undefined && !isAttestedSkip(outcome) ? outcome : undefined;
       if (missed !== undefined) {

@@ -307,6 +307,27 @@ describe("integration/policy-base", () => {
     expect(await named(governed, { packs: ["new.yaml"], policyPath: "gates.yaml", checkFilter: ["local/check"] })).toEqual(["local/check:fail"]);
   });
 
+  // admits: integration: two packs share a key path and a check id here; the definition that runs decides both the keys and the pack reported.
+  test("a check uses the keys and the name of the pack that defines it", async () => {
+    const scope = "mandate:exec:run?cmd=deploy";
+    const pack = (name: string, id: string) =>
+      `schema: check-pack@1\npack: ${name}@1\nchecks:\n  - { id: ${id}, kind: mandate-verify, proof_path: proof.json, required_scope: "${scope}", jwks_path: .gates/jwks.json, expected_org_id: org_acme }\n`;
+    const policy = (packs: string, id: string) => `schema: gates-policy@2\npacks: [${packs}]\nrules:\n  - id: all\n    require: [${id}]\n`;
+    const keys = { keys: [{ ...(await publicJwk(stranger)), kid: "v1" }] };
+    const base = { "held.yaml": pack("held", "held/deploy") };
+    const change = { "gates.yaml": policy("new.yaml", "new/deploy"), "new.yaml": pack("new", "new/deploy"), "clash.yaml": pack("clash", "held/deploy"), ".gates/jwks.json": keys };
+    const dir = await pullRequest(change, null, base);
+    put(dir, { "proof.json": await stamp(stranger, scope) });
+    const run = async (extra: Partial<EvaluateGatesOptions>) => (await evaluate(dir, extra)).attestations.map((a) => `${a.check_id}:${a.pack}:${a.verdict}`);
+    expect(await run({ packs: ["held.yaml"] })).toEqual(["held/deploy:held@1:fail", "new/deploy:new@1:pass"]);
+    put(dir, { "gates.yaml": policy("clash.yaml", "held/deploy") });
+    expect(await run({ packs: ["held.yaml"] })).toEqual(["held/deploy:held@1:fail"]);
+
+    const shadow = "schema: check-pack@1\npack: shadow@1\nchecks:\n  - { id: policy/monotone, kind: shell, command: [\"true\"] }\n";
+    const widened = await pullRequest({ "gates.yaml": WIDER, "shadow.yaml": shadow });
+    expect(await summary(widened, { packs: ["shadow.yaml"] })).toEqual(["policy/monotone:fail:policy_widened"]);
+  });
+
   // admits: boundary-io: git lists nothing below a symlinked directory or a submodule, which reads like a file the base does not have.
   test("a base pack or policy behind a symlink or submodule refuses the run", async () => {
     const pack = "schema: check-pack@1\npack: local@1\nchecks:\n  - { id: local/check, kind: shell, command: [\"true\"] }\n";

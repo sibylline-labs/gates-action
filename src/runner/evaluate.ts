@@ -92,7 +92,7 @@ export async function evaluateGates(options: EvaluateGatesOptions): Promise<Gate
 export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
   if (options.hosted !== undefined) assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
-  const { cwd, env, judging, packTrustFiles, policy, policySha, checkDefs, gitCtx, deltas, plan } = resolved;
+  const { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan } = resolved;
   // Every skip is decided before any check runs, so what one check writes cannot change another's.
   const preflight = options.skipAttested !== undefined || options.hosted !== undefined ? await preflightChecks(resolved, options) : undefined;
   const signed: Array<GateAttestationV3> = [];
@@ -114,7 +114,6 @@ export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
     ...(judging?.trustFiles !== undefined ? { trustFiles: judging.trustFiles } : {}),
     env,
   };
-  const packCtx: CheckRunContext = { ...runCtx, trustFiles: packTrustFiles };
 
   const attestations: Array<GateAttestationV2> = [];
   for (const req of plan) {
@@ -146,7 +145,7 @@ export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
         const run = addressedRun(addressed, env);
         result = runShellCheck(run.check, { ...runCtx, env: run.env });
       } else {
-        result = await executeCheckDefinition(entry.def, cfg, packCtx);
+        result = await executeCheckDefinition(entry.def, cfg, entry.trustFiles !== undefined ? { ...runCtx, trustFiles: entry.trustFiles } : runCtx);
       }
       const missed = outcome !== undefined && !isAttestedSkip(outcome) ? outcome : undefined;
       if (missed !== undefined) {
