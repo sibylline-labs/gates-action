@@ -68,7 +68,7 @@ rules:
 ```
 
 - `jwks_path`, `expected_org_id` and `expected_issuer` can also be set on the rule or check, where they replace the `receipts` value.
-- An offline `mandate-proof@1` counts only when its root public key is listed in the key set. A `MandateStamp` must be signed by a listed key and name the pinned organisation, because one issuer key set can sign for many. Its token must be of type `mandate-use+jws`, and a stamp or token with a field this version does not know is refused as `malformed`.
+- An offline `mandate-proof@1` counts only when its root public key is listed in the key set. Its root signature must be in DER form, as passkeys produce, and a proof with a field this version does not know, at any level, is refused as `invalid_structure`. A `MandateStamp` must be signed by a listed key and name the pinned organisation, because one issuer key set can sign for many. Its token must be of type `mandate-use+jws`, and a stamp or token with a field this version does not know is refused as `malformed`.
 - With no key set, or no organisation for a stamp, the check fails with `mandate_pin_missing`.
 - With `--base <ref>`, a key file inside the repository is read from `<ref>`, also when the policy itself is kept outside the repository. Without `--base`, or when `<ref>` has no policy yet, it is read from the working tree, as is a key file outside the repository.
 - With `--base <ref>`, a pack passed with `--pack` is read from `<ref>` too, with the key files it names (see [Packs named on the command line](#packs-named-on-the-command-line)).

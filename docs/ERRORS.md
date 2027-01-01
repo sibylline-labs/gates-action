@@ -135,7 +135,7 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 **Fix:** Set `receipts.jwks_path` in the policy, and `receipts.expected_org_id` for stamps, or set `jwks_path` and `expected_org_id` on the rule or check. See [Keys a required Mandate trusts](ARCHITECTURE.md#keys-a-required-mandate-trusts).
 
 ### `mandate_verification_failed`
-**Cause:** Cryptographic verification of the `mandate-proof@1` bundle or `MandateStamp` failed (invalid signature, a key not in the pinned key set, another organisation, expired, widened delegation, wrong RP ID/origin, or required scope not covered).
+**Cause:** Cryptographic verification of the `mandate-proof@1` bundle or `MandateStamp` failed (invalid signature, a root signature not in DER form, a field this version does not know, a key not in the pinned key set, another organisation, expired, widened delegation, wrong RP ID/origin, or required scope not covered).
 **Fix:** Check that the signer's key is listed in the pinned `jwks_path`, then obtain a fresh, unexpired Mandate proof whose leaf scopes cover the required scope and expected RP ID/origin.
 
 ### `cli_binary_missing`

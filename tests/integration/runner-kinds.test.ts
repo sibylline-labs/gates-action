@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { verifyAttestationIntegrity } from "../../src/core/attestation";
 import { base64UrlEncode, canonicalJson, sha256, sha256Base64Url, utf8Encode } from "../../src/core/canonical";
 import { evaluateGates } from "../../src/runner/evaluate";
+import { p1363ToDer } from "../fixtures/der";
 
 async function writeValidMandateProof(filePath: string, jwksPath: string): Promise<void> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
@@ -43,7 +44,7 @@ async function writeValidMandateProof(filePath: string, jwksPath: string): Promi
           credentialId: "cred-1",
           authenticatorData: base64UrlEncode(authData),
           clientDataJSON: base64UrlEncode(cdBytes),
-          signature: base64UrlEncode(sig),
+          signature: base64UrlEncode(p1363ToDer(sig)),
         },
       },
       links: [],

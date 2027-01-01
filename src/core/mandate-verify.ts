@@ -5,6 +5,7 @@
  */
 
 import { canonicalJson, sha256Base64Url } from "./canonical";
+import { hasOnlyKeys, isRecord, type MandateTerms, readLink, readProofParts, readRootAssertion, readRootRequest } from "./mandate-claims";
 import {
   importP256VerifyKey,
   normalizeP256PublicJwk,
@@ -28,14 +29,6 @@ const STAMP_KEYS: ReadonlySet<string> = new Set(["id", "use_id", "root_id", "sco
 /** Every claim an issuer signs. One this code does not know may limit the stamp, so it is refused. */
 const STAMP_CLAIMS: ReadonlySet<string> = new Set(["use_id", "mandate_id", "root_id", "scope", "chain_digest", "iat", "iss", "org_id"]);
 
-const hasOnlyKeys = (value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean => Object.keys(value).every((key) => allowed.has(key));
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
-const isNonNegInt = (v: unknown): v is number =>
-  typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
-
 export interface VerifyMandateProofOptions {
   /**
    * Public keys allowed to sign a root. A proof carries its own root key, so a valid signature does not say
@@ -48,6 +41,8 @@ export interface VerifyMandateProofOptions {
   readonly requiredScope?: string;
   readonly expectedRpId?: string;
   readonly expectedOrigin?: string;
+  /** Also accept a root signature in raw `r || s` form. Passkeys sign in DER, so it is refused by default. */
+  readonly allowRawP1363?: boolean;
   readonly now?: number;
 }
 
@@ -88,118 +83,64 @@ export async function verifyMandateOfflineProof(
   if (!isRecord(proof) || proof.version !== MANDATE_OFFLINE_PROOF_VERSION) {
     return { ok: false, code: "invalid_format", detail: `Expected version "${MANDATE_OFFLINE_PROOF_VERSION}"` };
   }
-  const root = proof.root;
-  const linksRaw = proof.links;
-  if (!isRecord(root) || !Array.isArray(linksRaw) || !isRecord(root.request) || !isRecord(root.webauthn)) {
-    return { ok: false, code: "invalid_structure", detail: "Missing root.request, root.webauthn, or links array" };
-  }
-  const req = root.request;
-  if (
-    typeof req.request_id !== "string" ||
-    !isNonNegInt(req.iat) ||
-    !isNonNegInt(req.exp) ||
-    req.iat > req.exp ||
-    !isNonNegInt(req.max_depth) ||
-    !isNonNegInt(req.max_uses) ||
-    !Array.isArray(req.scopes) ||
-    req.scopes.length === 0 ||
-    req.scopes.some((s) => typeof s !== "string" || parseMandateScope(s) === null)
-  ) {
-    return { ok: false, code: "invalid_structure", detail: "Malformed root.request claims" };
-  }
-  const rootScopes = req.scopes as ReadonlyArray<string>;
-  for (const s of rootScopes) {
-    const parsed = parseMandateScope(s)!;
-    if (DIRECT_ROOT_ONLY_VERBS.has(parsed.verb) && (req.max_depth !== 0 || linksRaw.length !== 0)) {
-      return { ok: false, code: "direct_root_only", detail: `Verb ${parsed.verb} forbids delegation` };
+  const parts = readProofParts(proof);
+  if (parts === null) return { ok: false, code: "invalid_structure", detail: "Malformed or undeclared field on the proof, its root or the root key" };
+  const { request, links, publicKeyJwk } = parts;
+  const root = readRootRequest(request);
+  if (root === null) return { ok: false, code: "invalid_structure", detail: "Malformed or undeclared root.request claims" };
+  for (const s of root.scopes) {
+    const { verb } = parseMandateScope(s)!;
+    if (DIRECT_ROOT_ONLY_VERBS.has(verb) && (root.max_depth !== 0 || links.length !== 0)) {
+      return { ok: false, code: "direct_root_only", detail: `Verb ${verb} forbids delegation` };
     }
   }
-  const wa = root.webauthn;
-  if (
-    typeof wa.authenticatorData !== "string" ||
-    typeof wa.clientDataJSON !== "string" ||
-    typeof wa.signature !== "string"
-  ) {
-    return { ok: false, code: "invalid_structure", detail: "Malformed root.webauthn fields" };
-  }
+  const assertion = readRootAssertion(parts.webauthn);
+  if (assertion === null) return { ok: false, code: "invalid_structure", detail: "Malformed or undeclared root.webauthn fields" };
 
-  const rootDigest = await sha256Base64Url(canonicalJson(req));
-  const waRes = await verifyWebAuthnAssertion(
-    {
-      authenticatorData: wa.authenticatorData,
-      clientDataJSON: wa.clientDataJSON,
-      signature: wa.signature,
-      ...(typeof wa.rpId === "string" ? { rpId: wa.rpId } : {}),
-    },
-    root.public_key_jwk,
-    {
-      expectedChallenge: rootDigest,
-      ...(options.expectedRpId !== undefined ? { expectedRpId: options.expectedRpId } : {}),
-      ...(options.expectedOrigin !== undefined ? { expectedOrigin: options.expectedOrigin } : {}),
-    },
-  );
+  const rootDigest = await sha256Base64Url(canonicalJson(request));
+  const waRes = await verifyWebAuthnAssertion(assertion, publicKeyJwk, {
+    expectedChallenge: rootDigest,
+    ...(options.expectedRpId !== undefined ? { expectedRpId: options.expectedRpId } : {}),
+    ...(options.expectedOrigin !== undefined ? { expectedOrigin: options.expectedOrigin } : {}),
+    ...(options.allowRawP1363 !== undefined ? { allowRawP1363: options.allowRawP1363 } : {}),
+  });
   if (!waRes.ok) return waRes;
-  const rootKey = normalizeP256PublicJwk(root.public_key_jwk);
+  const rootKey = normalizeP256PublicJwk(publicKeyJwk);
   if (rootKey === null) return { ok: false, code: "invalid_public_key", detail: "Invalid root P-256 public key" };
   const unenrolled = rootKeyProblem(rootKey, options);
   if (unenrolled !== null) return { ok: false, code: "root_key_not_enrolled", detail: unenrolled };
-  if (linksRaw.length > req.max_depth) {
+  if (links.length > root.max_depth) {
     return { ok: false, code: "depth_exceeded", detail: "Delegation chain exceeds root max_depth" };
   }
 
   const digests: Array<string> = [rootDigest];
-  let parent = {
-    exp: req.exp,
-    max_depth: req.max_depth,
-    max_uses: req.max_uses,
-    scopes: rootScopes,
-    cnfJwk: isRecord(req.cnf) ? req.cnf.jwk : undefined,
-  };
+  let parent: MandateTerms = root;
   let parentDigest = rootDigest;
 
-  for (let i = 0; i < linksRaw.length; i++) {
+  for (let i = 0; i < links.length; i++) {
     if (parent.max_depth === 0) return { ok: false, code: "depth_exceeded", detail: "Parent max_depth is 0" };
-    if (parent.cnfJwk === undefined) return { ok: false, code: "missing_cnf_jwk", detail: "Missing parent cnf.jwk" };
-    const jws = await verifyCompactEs256Jws(linksRaw[i], parent.cnfJwk, MANDATE_LINK_TYP);
+    if (parent.holderKey === null) return { ok: false, code: "missing_cnf_jwk", detail: "Missing parent cnf.jwk" };
+    const jws = await verifyCompactEs256Jws(links[i], parent.holderKey, MANDATE_LINK_TYP);
     if (!jws.ok) return jws;
-    const lp = jws.payload;
-    if (
-      typeof lp.parent_digest !== "string" ||
-      !isNonNegInt(lp.iat) ||
-      !isNonNegInt(lp.exp) ||
-      lp.iat > lp.exp ||
-      !isNonNegInt(lp.max_depth) ||
-      !isNonNegInt(lp.max_uses) ||
-      !Array.isArray(lp.scopes) ||
-      lp.scopes.length === 0 ||
-      lp.scopes.some((s) => typeof s !== "string" || parseMandateScope(s) === null)
-    ) {
-      return { ok: false, code: "invalid_structure", detail: `Malformed link[${i}] payload` };
-    }
-    if (lp.parent_digest !== parentDigest) {
+    const link = readLink(jws.header, jws.payload);
+    if (link === null) return { ok: false, code: "invalid_structure", detail: `Malformed or undeclared link[${i}] claims` };
+    if (link.parentDigest !== parentDigest) {
       return { ok: false, code: "chain_link_broken", detail: `link[${i}].parent_digest mismatch` };
     }
-    const linkScopes = lp.scopes as ReadonlyArray<string>;
-    if (lp.max_depth >= parent.max_depth || lp.exp > parent.exp || lp.max_uses > parent.max_uses) {
+    if (link.max_depth >= parent.max_depth || link.exp > parent.exp || link.max_uses > parent.max_uses) {
       return { ok: false, code: "widened", detail: `link[${i}] widened expiry, depth, or uses` };
     }
-    if (!linkScopes.every((child) => findCoveringMandateScope(parent.scopes, child) !== null)) {
+    if (!link.scopes.every((child) => findCoveringMandateScope(parent.scopes, child) !== null)) {
       return { ok: false, code: "widened", detail: `link[${i}] widened scopes` };
     }
-    const linkDigest = await sha256Base64Url(canonicalJson(lp));
+    const linkDigest = await sha256Base64Url(canonicalJson(jws.payload));
     digests.push(linkDigest);
     parentDigest = linkDigest;
-    parent = {
-      exp: lp.exp,
-      max_depth: lp.max_depth,
-      max_uses: lp.max_uses,
-      scopes: linkScopes,
-      cnfJwk: isRecord(lp.cnf) ? lp.cnf.jwk : undefined,
-    };
+    parent = link;
   }
 
   const now = options.now ?? Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(now) || now >= req.exp || now >= parent.exp) {
+  if (!Number.isFinite(now) || now >= root.exp || now >= parent.exp) {
     return { ok: false, code: "expired", detail: `Mandate expired (now=${now})` };
   }
   let coveredBy: string | null = null;
@@ -214,13 +155,13 @@ export async function verifyMandateOfflineProof(
     ok: true,
     rootDigest,
     chainDigest,
-    depth: linksRaw.length,
+    depth: links.length,
     scopes: parent.scopes,
     coveredBy,
     rootKey,
-    rootIat: req.iat,
-    rootExp: req.exp,
-    holderKey: normalizeP256PublicJwk(parent.cnfJwk),
+    rootIat: root.iat,
+    rootExp: root.exp,
+    holderKey: parent.holderKey,
   };
 }
 

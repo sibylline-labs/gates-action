@@ -60,9 +60,9 @@ var require_identity = __commonJS(function(exports) {
 // node_modules/yaml/dist/visit.js
 var require_visit = __commonJS(function(exports) {
   var identity = require_identity();
-  var BREAK = Symbol("break visit");
-  var SKIP = Symbol("skip children");
-  var REMOVE = Symbol("remove node");
+  var BREAK = /* @__PURE__ */ Symbol("break visit");
+  var SKIP = /* @__PURE__ */ Symbol("skip children");
+  var REMOVE = /* @__PURE__ */ Symbol("remove node");
   function visit(node, visitor) {
     const visitor_ = initVisitor(visitor);
     if (identity.isDocument(node)) {
@@ -731,7 +731,7 @@ var require_createNode = __commonJS(function(exports) {
           ref.node = node;
         return node;
       }
-      tagObj = value instanceof Map ? schema[identity.MAP] : (Symbol.iterator in Object(value)) ? schema[identity.SEQ] : schema[identity.MAP];
+      tagObj = value instanceof Map ? schema[identity.MAP] : Symbol.iterator in Object(value) ? schema[identity.SEQ] : schema[identity.MAP];
     }
     if (onTagObj) {
       onTagObj(tagObj);
@@ -5154,7 +5154,7 @@ var require_cst_scalar = __commonJS(function(exports) {
 
 // node_modules/yaml/dist/parse/cst-stringify.js
 var require_cst_stringify = __commonJS(function(exports) {
-  var stringify = (cst) => ("type" in cst) ? stringifyToken(cst) : stringifyItem(cst);
+  var stringify = (cst) => "type" in cst ? stringifyToken(cst) : stringifyItem(cst);
   function stringifyToken(token) {
     switch (token.type) {
       case "block-scalar": {
@@ -5212,9 +5212,9 @@ var require_cst_stringify = __commonJS(function(exports) {
 
 // node_modules/yaml/dist/parse/cst-visit.js
 var require_cst_visit = __commonJS(function(exports) {
-  var BREAK = Symbol("break visit");
-  var SKIP = Symbol("skip children");
-  var REMOVE = Symbol("remove item");
+  var BREAK = /* @__PURE__ */ Symbol("break visit");
+  var SKIP = /* @__PURE__ */ Symbol("skip children");
+  var REMOVE = /* @__PURE__ */ Symbol("remove item");
   function visit(cst, visitor) {
     if ("type" in cst && cst.type === "document")
       cst = { start: cst.start, value: cst.value };
@@ -5278,7 +5278,7 @@ var require_cst = __commonJS(function(exports) {
   var DOCUMENT = "\x02";
   var FLOW_END = "\x18";
   var SCALAR = "\x1F";
-  var isCollection = (token) => !!token && ("items" in token);
+  var isCollection = (token) => !!token && "items" in token;
   var isScalar = (token) => !!token && (token.type === "scalar" || token.type === "single-quoted-scalar" || token.type === "double-quoted-scalar" || token.type === "block-scalar");
   function prettyToken(token) {
     switch (token) {
@@ -7350,14 +7350,7 @@ function readDerInteger(der, offset) {
     return null;
   return { value: trimmed, next: end };
 }
-function derToP1363(sig, allowRawP1363 = true) {
-  if (allowRawP1363 && sig.length === 64) {
-    if (isAllZero(sig.subarray(0, 32)) || isAllZero(sig.subarray(32, 64)))
-      return null;
-    const copy = new Uint8Array(new ArrayBuffer(64));
-    copy.set(sig);
-    return copy;
-  }
+function parseDerSignature(sig) {
   if (sig.length < 8 || sig[0] !== 48)
     return null;
   const seqLen = sig[1];
@@ -7373,6 +7366,16 @@ function derToP1363(sig, allowRawP1363 = true) {
   out.set(r.value, 32 - r.value.length);
   out.set(s.value, 64 - s.value.length);
   return out;
+}
+function derToP1363(sig, allowRawP1363 = false) {
+  const parsed = parseDerSignature(sig);
+  if (parsed !== null || !allowRawP1363 || sig.length !== 64)
+    return parsed;
+  if (isAllZero(sig.subarray(0, 32)) || isAllZero(sig.subarray(32, 64)))
+    return null;
+  const copy = new Uint8Array(new ArrayBuffer(64));
+  copy.set(sig);
+  return copy;
 }
 function normalizeP256PublicJwk(raw) {
   if (!isRecord2(raw) || raw.kty !== "EC" || raw.crv !== "P-256")
@@ -7434,11 +7437,7 @@ function parseCompactJws(raw, maxLength = MAX_JWS_LENGTH) {
   return {
     headerSegment,
     payloadSegment,
-    header: {
-      alg: header.alg,
-      ...header.typ !== undefined ? { typ: header.typ } : {},
-      ...header.kid !== undefined ? { kid: header.kid } : {}
-    },
+    header,
     payload,
     signature
   };
@@ -7511,7 +7510,7 @@ async function verifyWebAuthnAssertion(assertion, publicKeyJwk, options) {
   if (key === null)
     return { ok: false, code: "invalid_public_key", detail: "Invalid root P-256 public key" };
   const rawSig = base64UrlDecode(assertion.signature);
-  const sigP1363 = rawSig === null ? null : derToP1363(rawSig, true);
+  const sigP1363 = rawSig === null ? null : derToP1363(rawSig, options.allowRawP1363);
   if (sigP1363 === null)
     return { ok: false, code: "invalid_signature", detail: "Invalid ECDSA signature encoding" };
   const cdHash = await sha256(cdBytes);
@@ -7648,15 +7647,86 @@ function findCoveringMandateScope(parentScopes, requiredScope) {
   return best;
 }
 
+// src/core/mandate-claims.ts
+var keySet = (...keys) => new Set(keys);
+var PROOF_KEYS = keySet("version", "root", "links");
+var ROOT_KEYS = keySet("request", "public_key_jwk", "webauthn");
+var ASSERTION_KEYS = keySet("rpId", "credentialId", "authenticatorData", "clientDataJSON", "signature");
+var TERM_KEYS = ["iat", "exp", "max_depth", "max_uses", "scopes", "principal", "cnf"];
+var REQUEST_KEYS = keySet("request_id", ...TERM_KEYS);
+var LINK_KEYS = keySet("parent_digest", ...TERM_KEYS);
+var LINK_HEADER_KEYS = keySet("alg", "typ", "kid");
+var MEMBER_KEYS = keySet("_tag", "member_id");
+var SESSION_KEYS = keySet("_tag", "session_id");
+var CNF_KEYS = keySet("jwk");
+var PUBLIC_JWK_KEYS = keySet("kty", "crv", "x", "y", "kid", "alg", "use");
+var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var hasOnlyKeys = (value, allowed) => Object.keys(value).every((key) => allowed.has(key));
+var isNonNegInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
+var isOptionalString = (v) => v === undefined || typeof v === "string";
+function isClosedPublicJwk(jwk) {
+  const { kid, alg, use } = jwk;
+  if (!hasOnlyKeys(jwk, PUBLIC_JWK_KEYS) || alg !== undefined && alg !== "ES256" || use !== undefined && use !== "sig")
+    return false;
+  return kid === undefined || typeof kid === "string" && kid.length > 0 && kid.length <= 128;
+}
+function readProofParts(proof) {
+  const { root, links } = proof;
+  if (!hasOnlyKeys(proof, PROOF_KEYS) || !isRecord3(root) || !hasOnlyKeys(root, ROOT_KEYS) || !Array.isArray(links))
+    return null;
+  const { request, webauthn, public_key_jwk: publicKeyJwk } = root;
+  if (!isRecord3(request) || !isRecord3(webauthn))
+    return null;
+  if (isRecord3(publicKeyJwk) && normalizeP256PublicJwk(publicKeyJwk) !== null && !isClosedPublicJwk(publicKeyJwk))
+    return null;
+  return { request, webauthn, publicKeyJwk, links };
+}
+function readRootAssertion(raw) {
+  const { authenticatorData, clientDataJSON, signature, rpId } = raw;
+  if (!hasOnlyKeys(raw, ASSERTION_KEYS) || !isOptionalString(raw.credentialId) || !isOptionalString(rpId))
+    return null;
+  if (typeof authenticatorData !== "string" || typeof clientDataJSON !== "string" || typeof signature !== "string")
+    return null;
+  return { authenticatorData, clientDataJSON, signature, ...rpId !== undefined ? { rpId } : {} };
+}
+var isMember = (v) => isRecord3(v) && hasOnlyKeys(v, MEMBER_KEYS) && v._tag === "member" && typeof v.member_id === "string";
+var isSession = (v) => isRecord3(v) && hasOnlyKeys(v, SESSION_KEYS) && v._tag === "session" && typeof v.session_id === "string";
+function readHolderKey(cnf) {
+  if (!isRecord3(cnf) || !hasOnlyKeys(cnf, CNF_KEYS) || !isRecord3(cnf.jwk) || !isClosedPublicJwk(cnf.jwk))
+    return null;
+  return normalizeP256PublicJwk(cnf.jwk);
+}
+function readTerms(raw) {
+  const { iat, exp, max_depth, max_uses, scopes } = raw;
+  if (!isNonNegInt(iat) || !isNonNegInt(exp) || iat > exp || !isNonNegInt(max_depth) || !isNonNegInt(max_uses) || max_uses === 0)
+    return null;
+  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => parseMandateScope(s) === null))
+    return null;
+  const holderKey = raw.cnf === undefined ? null : readHolderKey(raw.cnf);
+  if (raw.cnf !== undefined && holderKey === null)
+    return null;
+  return { iat, exp, max_depth, max_uses, scopes, holderKey };
+}
+function readRootRequest(raw) {
+  if (!hasOnlyKeys(raw, REQUEST_KEYS) || typeof raw.request_id !== "string")
+    return null;
+  return raw.principal === undefined || isMember(raw.principal) ? readTerms(raw) : null;
+}
+function readLink(header, raw) {
+  if (!hasOnlyKeys(header, LINK_HEADER_KEYS) || !hasOnlyKeys(raw, LINK_KEYS) || typeof raw.parent_digest !== "string")
+    return null;
+  if (raw.principal !== undefined && !isMember(raw.principal) && !isSession(raw.principal))
+    return null;
+  const terms = readTerms(raw);
+  return terms === null ? null : { ...terms, parentDigest: raw.parent_digest };
+}
+
 // src/core/mandate-verify.ts
 var MANDATE_OFFLINE_PROOF_VERSION = "mandate-proof@1";
 var MANDATE_LINK_TYP = "mandate-link+jws";
 var MANDATE_USE_TYP = "mandate-use+jws";
 var STAMP_KEYS = new Set(["id", "use_id", "root_id", "scope", "chain_digest", "attestation", "_tag", "used_at"]);
 var STAMP_CLAIMS = new Set(["use_id", "mandate_id", "root_id", "scope", "chain_digest", "iat", "iss", "org_id"]);
-var hasOnlyKeys = (value, allowed) => Object.keys(value).every((key) => allowed.has(key));
-var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var isNonNegInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 function rootKeyProblem(root, options) {
   const enrolled = options.enrolledRootKeys;
   if (enrolled === undefined) {
@@ -7672,92 +7742,70 @@ async function verifyMandateOfflineProof(proof, options = {}) {
   if (!isRecord3(proof) || proof.version !== MANDATE_OFFLINE_PROOF_VERSION) {
     return { ok: false, code: "invalid_format", detail: `Expected version "${MANDATE_OFFLINE_PROOF_VERSION}"` };
   }
-  const root = proof.root;
-  const linksRaw = proof.links;
-  if (!isRecord3(root) || !Array.isArray(linksRaw) || !isRecord3(root.request) || !isRecord3(root.webauthn)) {
-    return { ok: false, code: "invalid_structure", detail: "Missing root.request, root.webauthn, or links array" };
-  }
-  const req = root.request;
-  if (typeof req.request_id !== "string" || !isNonNegInt(req.iat) || !isNonNegInt(req.exp) || req.iat > req.exp || !isNonNegInt(req.max_depth) || !isNonNegInt(req.max_uses) || !Array.isArray(req.scopes) || req.scopes.length === 0 || req.scopes.some((s) => typeof s !== "string" || parseMandateScope(s) === null)) {
-    return { ok: false, code: "invalid_structure", detail: "Malformed root.request claims" };
-  }
-  const rootScopes = req.scopes;
-  for (const s of rootScopes) {
-    const parsed = parseMandateScope(s);
-    if (DIRECT_ROOT_ONLY_VERBS.has(parsed.verb) && (req.max_depth !== 0 || linksRaw.length !== 0)) {
-      return { ok: false, code: "direct_root_only", detail: `Verb ${parsed.verb} forbids delegation` };
+  const parts = readProofParts(proof);
+  if (parts === null)
+    return { ok: false, code: "invalid_structure", detail: "Malformed or undeclared field on the proof, its root or the root key" };
+  const { request, links, publicKeyJwk } = parts;
+  const root = readRootRequest(request);
+  if (root === null)
+    return { ok: false, code: "invalid_structure", detail: "Malformed or undeclared root.request claims" };
+  for (const s of root.scopes) {
+    const { verb } = parseMandateScope(s);
+    if (DIRECT_ROOT_ONLY_VERBS.has(verb) && (root.max_depth !== 0 || links.length !== 0)) {
+      return { ok: false, code: "direct_root_only", detail: `Verb ${verb} forbids delegation` };
     }
   }
-  const wa = root.webauthn;
-  if (typeof wa.authenticatorData !== "string" || typeof wa.clientDataJSON !== "string" || typeof wa.signature !== "string") {
-    return { ok: false, code: "invalid_structure", detail: "Malformed root.webauthn fields" };
-  }
-  const rootDigest = await sha256Base64Url(canonicalJson(req));
-  const waRes = await verifyWebAuthnAssertion({
-    authenticatorData: wa.authenticatorData,
-    clientDataJSON: wa.clientDataJSON,
-    signature: wa.signature,
-    ...typeof wa.rpId === "string" ? { rpId: wa.rpId } : {}
-  }, root.public_key_jwk, {
+  const assertion = readRootAssertion(parts.webauthn);
+  if (assertion === null)
+    return { ok: false, code: "invalid_structure", detail: "Malformed or undeclared root.webauthn fields" };
+  const rootDigest = await sha256Base64Url(canonicalJson(request));
+  const waRes = await verifyWebAuthnAssertion(assertion, publicKeyJwk, {
     expectedChallenge: rootDigest,
     ...options.expectedRpId !== undefined ? { expectedRpId: options.expectedRpId } : {},
-    ...options.expectedOrigin !== undefined ? { expectedOrigin: options.expectedOrigin } : {}
+    ...options.expectedOrigin !== undefined ? { expectedOrigin: options.expectedOrigin } : {},
+    ...options.allowRawP1363 !== undefined ? { allowRawP1363: options.allowRawP1363 } : {}
   });
   if (!waRes.ok)
     return waRes;
-  const rootKey = normalizeP256PublicJwk(root.public_key_jwk);
+  const rootKey = normalizeP256PublicJwk(publicKeyJwk);
   if (rootKey === null)
     return { ok: false, code: "invalid_public_key", detail: "Invalid root P-256 public key" };
   const unenrolled = rootKeyProblem(rootKey, options);
   if (unenrolled !== null)
     return { ok: false, code: "root_key_not_enrolled", detail: unenrolled };
-  if (linksRaw.length > req.max_depth) {
+  if (links.length > root.max_depth) {
     return { ok: false, code: "depth_exceeded", detail: "Delegation chain exceeds root max_depth" };
   }
   const digests = [rootDigest];
-  let parent = {
-    exp: req.exp,
-    max_depth: req.max_depth,
-    max_uses: req.max_uses,
-    scopes: rootScopes,
-    cnfJwk: isRecord3(req.cnf) ? req.cnf.jwk : undefined
-  };
+  let parent = root;
   let parentDigest = rootDigest;
-  for (let i = 0;i < linksRaw.length; i++) {
+  for (let i = 0;i < links.length; i++) {
     if (parent.max_depth === 0)
       return { ok: false, code: "depth_exceeded", detail: "Parent max_depth is 0" };
-    if (parent.cnfJwk === undefined)
+    if (parent.holderKey === null)
       return { ok: false, code: "missing_cnf_jwk", detail: "Missing parent cnf.jwk" };
-    const jws = await verifyCompactEs256Jws(linksRaw[i], parent.cnfJwk, MANDATE_LINK_TYP);
+    const jws = await verifyCompactEs256Jws(links[i], parent.holderKey, MANDATE_LINK_TYP);
     if (!jws.ok)
       return jws;
-    const lp = jws.payload;
-    if (typeof lp.parent_digest !== "string" || !isNonNegInt(lp.iat) || !isNonNegInt(lp.exp) || lp.iat > lp.exp || !isNonNegInt(lp.max_depth) || !isNonNegInt(lp.max_uses) || !Array.isArray(lp.scopes) || lp.scopes.length === 0 || lp.scopes.some((s) => typeof s !== "string" || parseMandateScope(s) === null)) {
-      return { ok: false, code: "invalid_structure", detail: `Malformed link[${i}] payload` };
-    }
-    if (lp.parent_digest !== parentDigest) {
+    const link = readLink(jws.header, jws.payload);
+    if (link === null)
+      return { ok: false, code: "invalid_structure", detail: `Malformed or undeclared link[${i}] claims` };
+    if (link.parentDigest !== parentDigest) {
       return { ok: false, code: "chain_link_broken", detail: `link[${i}].parent_digest mismatch` };
     }
-    const linkScopes = lp.scopes;
-    if (lp.max_depth >= parent.max_depth || lp.exp > parent.exp || lp.max_uses > parent.max_uses) {
+    if (link.max_depth >= parent.max_depth || link.exp > parent.exp || link.max_uses > parent.max_uses) {
       return { ok: false, code: "widened", detail: `link[${i}] widened expiry, depth, or uses` };
     }
-    if (!linkScopes.every((child) => findCoveringMandateScope(parent.scopes, child) !== null)) {
+    if (!link.scopes.every((child) => findCoveringMandateScope(parent.scopes, child) !== null)) {
       return { ok: false, code: "widened", detail: `link[${i}] widened scopes` };
     }
-    const linkDigest = await sha256Base64Url(canonicalJson(lp));
+    const linkDigest = await sha256Base64Url(canonicalJson(jws.payload));
     digests.push(linkDigest);
     parentDigest = linkDigest;
-    parent = {
-      exp: lp.exp,
-      max_depth: lp.max_depth,
-      max_uses: lp.max_uses,
-      scopes: linkScopes,
-      cnfJwk: isRecord3(lp.cnf) ? lp.cnf.jwk : undefined
-    };
+    parent = link;
   }
   const now = options.now ?? Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(now) || now >= req.exp || now >= parent.exp) {
+  if (!Number.isFinite(now) || now >= root.exp || now >= parent.exp) {
     return { ok: false, code: "expired", detail: `Mandate expired (now=${now})` };
   }
   let coveredBy = null;
@@ -7772,13 +7820,13 @@ async function verifyMandateOfflineProof(proof, options = {}) {
     ok: true,
     rootDigest,
     chainDigest,
-    depth: linksRaw.length,
+    depth: links.length,
     scopes: parent.scopes,
     coveredBy,
     rootKey,
-    rootIat: req.iat,
-    rootExp: req.exp,
-    holderKey: normalizeP256PublicJwk(parent.cnfJwk)
+    rootIat: root.iat,
+    rootExp: root.exp,
+    holderKey: parent.holderKey
   };
 }
 async function verifyMandateStamp(stamp, jwks, options = {}) {
@@ -10218,7 +10266,7 @@ var mix = (h) => {
 var combine = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
 
 // node_modules/effect/dist/internal/predicate.js
-var hasProperty = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && (property in self);
+var hasProperty = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
 
 // node_modules/effect/dist/Hash.js
 var symbol = "~effect/Hash";
@@ -11483,19 +11531,6 @@ var headUnsafe = (self) => {
   if (result.done)
     throw new Error("headUnsafe: empty iterable");
   return result.value;
-};
-var constEmpty = {
-  [Symbol.iterator]() {
-    return constEmptyIterator;
-  }
-};
-var constEmptyIterator = {
-  next() {
-    return {
-      done: true,
-      value: undefined
-    };
-  }
 };
 
 // node_modules/effect/dist/Array.js
@@ -14951,7 +14986,7 @@ function findMessage(issue) {
     return;
   if (issue._tag === "Encoding")
     return findMessage(issue.issue);
-  const annotations = issue._tag === "Filter" ? issue.filter.annotations : ("annotations" in issue) ? issue.annotations : issue.ast.annotations;
+  const annotations = issue._tag === "Filter" ? issue.filter.annotations : "annotations" in issue ? issue.annotations : issue.ast.annotations;
   const message = annotations?.[issue._tag === "MissingKey" ? "messageMissingKey" : issue._tag === "UnexpectedKey" ? "messageUnexpectedKey" : "message"];
   if (typeof message === "string")
     return message;
@@ -15746,7 +15781,7 @@ var Objects = class extends ASTNodeImpl {
         for (let index = 0;index < props.length; index++) {
           const property = props[index];
           const name = property.name;
-          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : (name in record);
+          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record;
           const value = hasKey ? record[name] : missing;
           const exit = property.parser(value, options);
           if (!effectIsExit(exit)) {
@@ -15810,7 +15845,7 @@ function stepProperty(s, p, exit) {
 }
 var parsePropertiesOptions = {
   onItem(s, p) {
-    if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : (p.name in s.input))) {
+    if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : p.name in s.input)) {
       return p.parser(missing, s.options);
     }
     const value = s.input[p.name];
@@ -15946,7 +15981,7 @@ var emptyCandidates = /* @__PURE__ */ Object.freeze([]);
 var getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
 var objectPrototypeKeys = /* @__PURE__ */ new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
 var requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
-var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || (key in input) && !requiresOwnProperty(key);
+var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
 function getCandidateIndex(types) {
   let index = candidateIndexCache.get(types);
   if (index)

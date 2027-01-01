@@ -7,6 +7,7 @@ import {
   utf8Encode,
 } from "../../src/core/canonical";
 import { type VerifyMandateProofOptions, verifyMandateOfflineProof, verifyMandateStamp } from "../../src/core/mandate-verify";
+import { p1363ToDer } from "../fixtures/der";
 import offlineVectors from "../fixtures/mandate-vectors/offline-v1.json";
 import stampVectors from "../fixtures/mandate-vectors/stamp-v1.json";
 import strictVectors from "../fixtures/mandate-vectors/strict-wire-v1.json";
@@ -79,7 +80,7 @@ async function createSignedTestProof(options?: { exp?: number; linkExp?: number;
           credentialId: "cred-test-1",
           authenticatorData: base64UrlEncode(authData),
           clientDataJSON: base64UrlEncode(clientDataBytes),
-          signature: base64UrlEncode(sig),
+          signature: base64UrlEncode(p1363ToDer(sig)),
         },
       },
       links: [linkJws],
@@ -193,6 +194,27 @@ describe("core/mandate-verify", () => {
       if (res.verified !== c.expect.verified) wrong.push(`${c.id}: ${res.verified}`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  // admits: boundary-io: proofs signed by another implementation; only an undeclared key or the signature's encoding tells the refused ones apart.
+  test("agrees with the published strict offline vectors", async () => {
+    const cases = strictVectors.cases.filter((c) => c.kind === "offline");
+    const results = await Promise.all(cases.map((c) => verifyMandateOfflineProof(c.proof, c.options as VerifyMandateProofOptions)));
+    const got = results.map((res, i) => `${cases[i]!.id}: ${res.ok ? "ok" : res.code}`);
+    expect(got).toEqual(cases.map((c) => `${c.id}: ${c.expect?.ok ? "ok" : c.expect?.code}`));
+    expect(got).toContain("raw_p1363_default_refused: invalid_signature");
+  });
+
+  // admits: boundary-io: the root key is outside the signature, so only this check stops a limit hidden in a declared member.
+  test("refuses a root key whose declared members hold anything else", async () => {
+    const { proof, options } = strictVectors.cases.find((c) => c.id === "declared_link_keys")!;
+    const codeFor = async (extra: Record<string, unknown>): Promise<string> => {
+      const root = { ...proof!.root, public_key_jwk: { ...proof!.root.public_key_jwk, ...extra } };
+      const res = await verifyMandateOfflineProof({ ...proof, root }, options as VerifyMandateProofOptions);
+      return res.ok ? "ok" : res.code;
+    };
+    expect(await codeFor({ kid: "k1", alg: "ES256", use: "sig" })).toBe("ok");
+    for (const extra of [{ kid: { limit: 1 } }, { alg: "RS256" }, { use: "enc" }]) expect(await codeFor(extra)).toBe("invalid_structure");
   });
 
   // admits: boundary-io: correctly signed stamps from another implementation; only the token type or an undeclared key tells the refused ones apart.
