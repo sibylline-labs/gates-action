@@ -141,7 +141,7 @@ function walkWorkspaceFiles(root: string, dir = root, acc: Array<string> = []): 
 export type MergeBase = { readonly ok: true; readonly sha: string } | { readonly ok: false; readonly error: string };
 
 /** The one commit a change is compared with. A history with several has no single answer, and git would pick one by date. */
-export function findMergeBase(base: string, head: string, label: string, options: Pick<CommandOptions, "cwd" | "env">): MergeBase {
+export function findMergeBase(base: string, head: string, label: string, options: Required<Pick<CommandOptions, "cwd" | "env">>): MergeBase {
   const res = runCommand(["git", "merge-base", "--all", "--end-of-options", base, head], { cwd: options.cwd, env: options.env, timeoutMs: 15_000, raw: true });
   const [sha, ...others] = res.status === 0 ? res.stdout.split("\n").filter(Boolean) : [];
   if (sha === undefined) return { ok: false, error: `No merge-base with ${label}; fetch full history (fetch-depth: 0) and pass a base ref that exists` };
