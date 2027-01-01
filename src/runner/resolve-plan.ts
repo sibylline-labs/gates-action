@@ -1,5 +1,5 @@
 /**
- * What a run requires: the policy (from the base ref when one is given), its packs, the git context
+ * What a run requires: the policy and packs (from the base ref when one is given), the git context
  * and the matched checks. `eval` and `plan` share it, so they cannot disagree about the work.
  */
 
@@ -7,10 +7,9 @@ import { resolve } from "node:path";
 import type { CheckDefinition, CheckPackV1 } from "../core/check-pack";
 import { GatesError } from "../core/errors";
 import { evaluatePolicyRules, policySha256, type ResolvedCheckRequirement } from "../core/policy";
-import { loadCheckPack } from "../packs/index";
 import { resolveGitContext } from "./exec";
 import { MONOTONE_CHECK_ID, MONOTONE_PACK } from "./monotone-check";
-import { loadJudgingPolicy } from "./policy-base";
+import { loadJudgingPolicy, loadNamedPacks } from "./policy-base";
 
 export interface EvaluateGatesOptions {
   readonly cwd: string;
@@ -39,12 +38,11 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
   const loadedPacks = new Map<string, CheckPackV1>();
   const checkDefs = new Map<string, { pack: string; def: CheckDefinition }>();
 
-  const registerPack = (pack: CheckPackV1): CheckPackV1 => {
+  const registerPack = (pack: CheckPackV1): void => {
     loadedPacks.set(pack.pack, pack);
     for (const def of pack.checks) {
       checkDefs.set(def.id, { pack: pack.pack, def });
     }
-    return pack;
   };
 
   const judging =
@@ -59,12 +57,11 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
       : undefined;
   const policy = judging?.policy;
   const policySha = policy !== undefined ? await policySha256(policy) : undefined;
-  for (const pack of judging?.packs ?? []) registerPack(pack);
 
-  const explicitPacks: Array<CheckPackV1> = [];
-  for (const packRef of options.packs ?? []) {
-    explicitPacks.push(registerPack(loadCheckPack(packRef, cwd)));
-  }
+  const named = loadNamedPacks(options.packs ?? [], { cwd, env, ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}) });
+  // The last definition of a check wins, so a pack only the change holds goes first and replaces nothing.
+  for (const pack of [...named.adopted, ...(judging?.packs ?? []), ...named.pinned]) registerPack(pack);
+  const explicitPacks = [...named.pinned, ...named.adopted];
 
   if (policy === undefined && explicitPacks.length === 0) {
     throw new GatesError(
@@ -99,7 +96,7 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
   for (const pack of explicitPacks) {
     for (const check of pack.checks) {
       if (!requiredMap.has(check.id)) {
-        requiredMap.set(check.id, { check_id: check.id, pack: pack.pack, rule_ids: [] });
+        requiredMap.set(check.id, { check_id: check.id, pack: checkDefs.get(check.id)!.pack, rule_ids: [] });
       }
     }
   }
@@ -115,5 +112,8 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
     .filter((req) => filterSet === undefined || filterSet.has(req.check_id))
     .sort((a, b) => a.check_id.localeCompare(b.check_id));
 
-  return { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan };
+  /** Key files for pack checks only. Waivers and skips trust `judging.trustFiles`, which a base policy alone fills. */
+  const packTrustFiles = new Map([...(judging?.trustFiles ?? []), ...named.trustFiles]);
+
+  return { cwd, env, judging, packTrustFiles, policy, policySha, checkDefs, gitCtx, deltas, plan };
 }

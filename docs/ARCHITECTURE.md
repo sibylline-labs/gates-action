@@ -68,10 +68,10 @@ rules:
 ```
 
 - `jwks_path`, `expected_org_id` and `expected_issuer` can also be set on the rule or check, where they replace the `receipts` value.
-- An offline `mandate-proof@1` counts only when its root public key is listed in the key set. A `MandateStamp` must be signed by a listed key and name the pinned organisation, because one issuer key set can sign for many.
+- An offline `mandate-proof@1` counts only when its root public key is listed in the key set. A `MandateStamp` must be signed by a listed key and name the pinned organisation, because one issuer key set can sign for many. Its token must be of type `mandate-use+jws`, and a stamp or token with a field this version does not know is refused as `malformed`.
 - With no key set, or no organisation for a stamp, the check fails with `mandate_pin_missing`.
 - With `--base <ref>`, a key file inside the repository is read from `<ref>`, also when the policy itself is kept outside the repository. Without `--base`, or when `<ref>` has no policy yet, it is read from the working tree, as is a key file outside the repository.
-- A pack passed with `--pack` is read from the working tree, and so is a key file only that pack names. List the pack in the policy to have both read from `<ref>`.
+- With `--base <ref>`, a pack passed with `--pack` is read from `<ref>` too, with the key files it names (see [Packs named on the command line](#packs-named-on-the-command-line)).
 
 ### Waiving a failed check
 
@@ -88,7 +88,7 @@ With `--base <ref>` (action input `base-ref`), a change cannot lower the bar it 
 
 - Rules, packs, check config, receipt defaults and signing-key files (`jwks_path`) are read from `<ref>`. A repository whose `<ref>` has no policy yet is judged by the change's own policy, as is a policy file kept outside the repository.
 - The change's copy is compared with the merge-base. Any difference emits a `policy/monotone` attestation: tightening passes, widening fails with `policy_widened`. When nothing differs, no attestation is added.
-- A base that cannot be read fails with `policy_base_unresolved`.
+- A base that cannot be read, or a policy or pack that `<ref>` holds behind a symlink, fails with `policy_base_unresolved`.
 
 | Tighter | Wider |
 | --- | --- |
@@ -113,6 +113,15 @@ A widening passes only under a Mandate whose signed scope names this act and thi
 - An offline `mandate-proof@1` counts only when its root public key is listed in that key set.
 
 The comparison covers the policy, its packs, vocabularies and signing keys. It does not read scripts or rule files that a check runs: protect those with a path rule.
+
+### Packs named on the command line
+
+With `--base <ref>`, a pack passed with `--pack` (action input `pack`) follows the same rule:
+
+- A pack file inside the repository is read from `<ref>`, and so is every key file inside the repository that it names.
+- A pack `<ref>` does not hold yet is judged by the change's own copy. If it defines a check that the policy or another named pack also defines, the other definition is used.
+- A pack file outside the repository is read from disk, with its key files inside the repository read from `<ref>`. Built-in packs need no base.
+- An edit to the pack is not reported as `policy/monotone`. List the pack in the policy to have its changes compared.
 
 ## 4. `gate-attestation@3` (signed, addressed by inputs)
 
@@ -204,7 +213,7 @@ The coin is `HMAC-SHA256(seed, check_id, inputs_sha, subject_sha)`, with a seed 
 `scripts/resolve-mode.sh` selects mode cleanly from env-passed action inputs (zero `${{ inputs.* }}` shell interpolation):
 
 - `v2` mode runs when `mode: v2`, or `pack` / `policy` is set, or `token` is empty and `gates.yaml` exists. It executes `node "$GITHUB_ACTION_PATH/dist/gates.mjs" eval` directly with zero `eris` install; when `policy` is paired with `token` (and no local `receipts` path is set), `scripts/run-v2.sh` passes `api-url` as the fallback hosted receipt-store URL so `receipt:<gate>` policies run directly in v2 mode. When the `api-url` input is set as well as `token`, it also passes `--api-url` for the [hosted attestation cache](#hosted-cache).
-- `v1` mode preserves the exact `scripts/install-eris.sh` + `eris gate ci` pipeline for existing callers passing `token` without `pack`/`policy`, failing closed if `token` is empty.
+- `v1` mode preserves the exact `scripts/install-eris.sh` + `eris gate ci` pipeline for existing callers passing `token` without `pack`/`policy`, failing closed if `token` is empty. The step sets `GH_TOKEN` to the job's token, which `eris` uses to list open pull requests.
 
 ## 6. `linear:extension` v1 PR Comment Formatter
 

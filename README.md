@@ -187,6 +187,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   gates:
@@ -199,6 +200,8 @@ jobs:
         with:
           token: ${{ secrets.GATES_TOKEN }}
 ```
+
+`eris gate ci` lists the open pull requests with the job's own token. In a private repository that needs `pull-requests: read`, so add it to an existing workflow.
 
 ## Inputs & Outputs
 
@@ -219,7 +222,7 @@ jobs:
 | `waiver-proof` | no | `""` | Optional path to a Mandate that waives one failed check on this pull request. Needs `base-ref` and a base policy with `receipts.jwks_path`. |
 | `receipts` | no | `""` | Optional path to a local JSON file or directory of stored gate receipts. |
 | `issue` | no | `""` | Optional issue key for receipt checks (defaults to PR branch/title or git branch). |
-| `base-ref` | no | `""` | Optional git base ref. Its policy judges the change, [widening that policy fails](docs/ARCHITECTURE.md#policy-changes-are-monotone), and path rules match the diff from it. Needs `fetch-depth: 0`. |
+| `base-ref` | no | `""` | Optional git base ref. Its policy and packs judge the change, [widening that policy fails](docs/ARCHITECTURE.md#policy-changes-are-monotone), and path rules match the diff from it. Needs `fetch-depth: 0`. |
 | `labels` | no | `""` | Comma-separated PR labels for policy matching. |
 | `surface` | no | `""` | Comma-separated surface tags for policy matching. |
 | `check` | no | `""` | Comma-separated check IDs to run. |

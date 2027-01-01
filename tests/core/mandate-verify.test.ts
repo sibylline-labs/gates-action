@@ -9,6 +9,7 @@ import {
 import { type VerifyMandateProofOptions, verifyMandateOfflineProof, verifyMandateStamp } from "../../src/core/mandate-verify";
 import offlineVectors from "../fixtures/mandate-vectors/offline-v1.json";
 import stampVectors from "../fixtures/mandate-vectors/stamp-v1.json";
+import strictVectors from "../fixtures/mandate-vectors/strict-wire-v1.json";
 
 async function createSignedTestProof(options?: { exp?: number; linkExp?: number; linkScope?: string }) {
   const rootPair = (await crypto.subtle.generateKey(
@@ -192,5 +193,14 @@ describe("core/mandate-verify", () => {
       if (res.verified !== c.expect.verified) wrong.push(`${c.id}: ${res.verified}`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  // admits: boundary-io: correctly signed stamps from another implementation; only the token type or an undeclared key tells the refused ones apart.
+  test("agrees with the published strict stamp vectors", async () => {
+    const cases = strictVectors.cases.filter((c) => c.kind === "stamp");
+    const results = await Promise.all(cases.map((c) => verifyMandateStamp(c.stamp, c.jwks)));
+    const got = results.map((res, i) => `${cases[i]!.id}: ${res.verified ? "ok" : res.reason}`);
+    expect(got).toEqual(cases.map((c) => `${c.id}: ${c.expect?.ok ? "ok" : c.expect?.code}`));
+    expect(got).toContain("attestation_typ_missing: malformed");
   });
 });

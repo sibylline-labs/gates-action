@@ -68,7 +68,7 @@ inputs:
     required: false
     default: ""
   base-ref:
-    description: Optional git base ref. Its policy judges the change, widening that policy fails, and path rules match the diff from it. Needs full history (fetch-depth 0).
+    description: Optional git base ref. Its policy and packs judge the change, widening that policy fails, and path rules match the diff from it. Needs full history (fetch-depth 0).
     required: false
     default: ""
   labels:
@@ -169,6 +169,7 @@ runs:
         ERIS_YAKS_TOKEN: ${{ inputs.token }}
         ERIS_YAKS_URL: ${{ inputs.api-url || 'https://api.sibylline.group' }}
         REGISTRY: ${{ inputs.registry }}
+        GH_TOKEN: ${{ github.token }}
       run: '"$ERIS_BIN" gate ci --event "$GITHUB_EVENT_PATH" --registry "$REGISTRY"'
 
     - id: eval-v2

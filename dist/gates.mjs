@@ -7651,6 +7651,10 @@ function findCoveringMandateScope(parentScopes, requiredScope) {
 // src/core/mandate-verify.ts
 var MANDATE_OFFLINE_PROOF_VERSION = "mandate-proof@1";
 var MANDATE_LINK_TYP = "mandate-link+jws";
+var MANDATE_USE_TYP = "mandate-use+jws";
+var STAMP_KEYS = new Set(["id", "use_id", "root_id", "scope", "chain_digest", "attestation", "_tag", "used_at"]);
+var STAMP_CLAIMS = new Set(["use_id", "mandate_id", "root_id", "scope", "chain_digest", "iat", "iss", "org_id"]);
+var hasOnlyKeys = (value, allowed) => Object.keys(value).every((key) => allowed.has(key));
 var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isNonNegInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 function rootKeyProblem(root, options) {
@@ -7781,11 +7785,11 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
   if (jwks === undefined || jwks === null || !isRecord3(jwks) || !Array.isArray(jwks.keys)) {
     return { verified: false, reason: "jwks_unavailable" };
   }
-  if (!isRecord3(stamp) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
+  if (!isRecord3(stamp) || !hasOnlyKeys(stamp, STAMP_KEYS) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
     return { verified: false, reason: "malformed" };
   }
   const parsed = parseCompactJws(stamp.attestation, 4096);
-  if (parsed === null || parsed.header.alg !== "ES256" || !parsed.header.kid) {
+  if (parsed === null || parsed.header.alg !== "ES256" || parsed.header.typ !== MANDATE_USE_TYP || !parsed.header.kid) {
     return { verified: false, reason: "malformed" };
   }
   if (parsed.signature.length !== 64)
@@ -7799,6 +7803,8 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
   if (!jwsRes.ok)
     return { verified: false, reason: "bad_signature" };
   const p = jwsRes.payload;
+  if (!hasOnlyKeys(p, STAMP_CLAIMS))
+    return { verified: false, reason: "malformed" };
   if (p.use_id !== stamp.use_id || p.mandate_id !== stamp.id || p.root_id !== stamp.root_id || p.scope !== stamp.scope || p.chain_digest !== stamp.chain_digest) {
     return { verified: false, reason: "stamp_mismatch" };
   }
@@ -9831,9 +9837,10 @@ var SECRET_LITERAL_RE = new RegExp([
   String.raw`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`,
   String.raw`\bxox[baprs]-[0-9A-Za-z-]{10,}`,
   String.raw`\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}`,
-  String.raw`\bAIza[0-9A-Za-z_-]{35}`,
-  String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`
+  String.raw`\bAIza[0-9A-Za-z_-]{35}`
 ].join("|"), "g");
+var PEM_GAP = String.raw`(?:[\s"'\x60,#*>|-]|\\+[nrt]|\+(?=[\s"'\x60])|\/\/(?=\s)|[A-Za-z]+-[A-Za-z]+: [^\n\\]{1,80}(?=[\n\\])){0,400}`;
+var PEM_PRIVATE_KEY_RE = new RegExp(String.raw`-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----${PEM_GAP}(?:[A-Za-z0-9+/=]|\\\/){40}[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----`, "g");
 
 // src/packs/launch-readiness/internal-leak.ts
 var IGNORE_CONFIG_FILES = new Set([".gitignore", ".npmignore", ".dockerignore"]);
@@ -9914,8 +9921,19 @@ function runZeroInternalLeakCheck(config, ctx) {
       if (dm[1] !== undefined)
         deviceCodes.add(dm[1]);
     }
-    const lines = text.replace(/\r\n/g, `
-`).split(`
+    const normalized = text.replace(/\r\n/g, `
+`);
+    for (const m of normalized.matchAll(PEM_PRIVATE_KEY_RE)) {
+      pushHit({
+        code: "internal_leak_detected",
+        severity: "error",
+        path: label,
+        line: normalized.slice(0, m.index).split(`
+`).length,
+        message: "Secret literal detected: PEM private key block"
+      });
+    }
+    const lines = normalized.split(`
 `);
     for (let i = 0;i < lines.length && diagnostics.length < maxFindings; i++) {
       const line = lines[i];
@@ -21660,7 +21678,8 @@ import { existsSync as existsSync7, readdirSync as readdirSync5, readFileSync as
 import { join as join7 } from "node:path";
 var MAX_WORKFLOW_BYTES = 1048576;
 var WORKFLOW_FILE_RE = /\.ya?ml$/;
-var SECRET_REF_RE = /\$\{\{[^}]*\bsecrets\.([A-Za-z0-9_]+)/g;
+var EXPRESSION_RE = /\$\{\{((?:'[^']*'|[^'}]+|\}(?!\}))*)/g;
+var REFERENCE_RE = /'[^']*'|"[^"]*"|(\.\s*)?([A-Za-z_][\w-]*)(?:\s*(?:\.\s*([\w-]+)|\[\s*(?:'([^']*)'|"([^"]*)")\s*\]))?/g;
 var DEPLOY_RE = /\b(?:deploy|release|publish|ship|wrangler|kubectl\s+apply|terraform\s+apply|docker\s+push|npm\s+publish|gh\s+release)\b/i;
 var ANCESTRY_RE = /\bmerge-base\s+--is-ancestor\b/;
 function isRecord16(v) {
@@ -21704,14 +21723,24 @@ function pushesArbitraryBranches(on) {
     return true;
   return !(("tags" in f) || ("tags-ignore" in f));
 }
-function secretRefs(value) {
-  const text = JSON.stringify(value) ?? "";
-  let n = 0;
-  for (const m of text.matchAll(SECRET_REF_RE)) {
-    if (m[1] !== "GITHUB_TOKEN")
-      n++;
+function readsSecrets(text) {
+  for (const [, expression] of text.matchAll(EXPRESSION_RE)) {
+    for (const [, property, name, dotted, single, double] of expression.matchAll(REFERENCE_RE)) {
+      if (property !== undefined || name?.toLowerCase() !== "secrets")
+        continue;
+      if ((dotted ?? single ?? double)?.toUpperCase() !== "GITHUB_TOKEN")
+        return true;
+    }
   }
-  return n;
+  return false;
+}
+function anyReadsSecrets(value) {
+  let found = false;
+  JSON.stringify(value, (key, leaf) => {
+    found ||= readsSecrets(key) || typeof leaf === "string" && readsSecrets(leaf);
+    return leaf;
+  });
+  return found;
 }
 function jobFacts(id, job) {
   const body = isRecord16(job) ? job : {};
@@ -21723,7 +21752,7 @@ function jobFacts(id, job) {
     id,
     hasEnvironment,
     deploys: DEPLOY_RE.test(text),
-    readsSecrets: inheritsSecrets || secretRefs(job) > 0
+    readsSecrets: inheritsSecrets || anyReadsSecrets(job)
   };
 }
 function scanWorkflowSource(file, source) {
@@ -21744,7 +21773,7 @@ function scanWorkflowSource(file, source) {
       pushTags: pushesTags(on),
       unguardedBranchTrigger: pushesArbitraryBranches(on) || names.includes("pull_request") || names.includes("pull_request_target"),
       hasAncestryCheck: ANCESTRY_RE.test(JSON.stringify(jobMap) ?? ""),
-      workflowReadsSecrets: secretRefs(rest) > 0,
+      workflowReadsSecrets: anyReadsSecrets(rest),
       jobs: Object.entries(jobMap).map(([id, job]) => jobFacts(id, job))
     }
   };
@@ -24433,14 +24462,14 @@ function classifyVocabulary(base, head) {
 // src/core/policy-monotone.ts
 var same = (a, b) => canonicalJson(a ?? null) === canonicalJson(b ?? null);
 var minus = (a, b) => a.filter((x) => !b.includes(x));
+var jwksPaths = (holders) => holders.flatMap((h) => h?.jwks_path ?? []);
+var packTrustPaths = (packs) => [
+  ...new Set(jwksPaths(packs.flatMap((pack) => pack.checks)))
+];
 function trustAnchorPaths(policy, packs) {
-  const holders = [
-    policy.receipts,
-    ...policy.rules.flatMap((rule) => rule.require),
-    ...packs.flatMap((pack) => pack.checks)
-  ];
-  const paths = [...holders.map((h) => h?.jwks_path), policy.attestation_trust];
-  return [...new Set(paths.filter((p) => p !== undefined))];
+  const named = jwksPaths([policy.receipts, ...policy.rules.flatMap((rule) => rule.require)]);
+  const trust = policy.attestation_trust !== undefined ? [policy.attestation_trust] : [];
+  return [...new Set([...named, ...packTrustPaths(packs), ...trust])];
 }
 function governedPaths(policy, packs) {
   return [...new Set([...trustAnchorPaths(policy, packs), ...Object.values(policy.surfaces ?? {}).map((s) => s.class_taxonomy)])];
@@ -24693,6 +24722,7 @@ function gitText(source, args, failure) {
 function resolveCommit(source, ref) {
   return gitText(source, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], `Cannot resolve git ref "${ref}"`).trim();
 }
+var repoPrefix = (source) => gitText(source, ["rev-parse", "--show-prefix"], "Cannot locate the repository root").trim();
 var worktreeReader = (cwd) => (path) => {
   const stat = lstatSync3(resolve14(cwd, path), { throwIfNoEntry: false });
   if (stat === undefined)
@@ -24706,9 +24736,12 @@ function commitReader(source, sha, prefix) {
   const read = (path) => {
     const repoPath = posix3.normalize(posix3.join(prefix, path));
     const failure = `Cannot read ${path} at ${sha.slice(0, 12)}`;
-    const entry = gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", repoPath], failure).split("\x00")[0];
-    if (entry === "")
-      return { kind: "absent" };
+    const list = (paths) => gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", ...paths], failure).split("\x00");
+    const entry = list([repoPath])[0];
+    if (entry === "") {
+      const parents = repoPath.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+      return { kind: parents.some((dir) => list([dir])[0].startsWith("120000 ")) ? "symlink" : "absent" };
+    }
     const [mode, type, blob] = entry.split(/[ \t]/);
     if (mode === "120000")
       return { kind: "symlink" };
@@ -24737,6 +24770,36 @@ function insideRepo(source, prefix, path) {
   }
   return;
 }
+function trustFilesAt(source, prefix, read, paths) {
+  return new Map(paths.flatMap((path) => {
+    const inRepo = insideRepo(source, prefix, path);
+    if (inRepo === undefined)
+      return [];
+    const state = read(inRepo);
+    return [[path, state.kind === "text" ? state.text : null]];
+  }));
+}
+function loadNamedPacks(refs, source) {
+  const { baseRef } = source;
+  const fromDisk = (ref) => loadCheckPack(ref, source.cwd);
+  if (baseRef === undefined || baseRef.length === 0 || refs.every((ref) => getBuiltinPack(ref) !== undefined)) {
+    return { adopted: [], pinned: refs.map(fromDisk), trustFiles: new Map };
+  }
+  const prefix = repoPrefix(source);
+  const readTip = commitReader(source, resolveCommit(source, baseRef), prefix);
+  const adopted = [];
+  const pinned = [];
+  for (const ref of refs) {
+    const path = getBuiltinPack(ref) === undefined ? insideRepo(source, prefix, ref) : undefined;
+    if (path === undefined)
+      pinned.push(fromDisk(ref));
+    else if (readTip(path).kind === "absent")
+      adopted.push(fromDisk(ref));
+    else
+      pinned.push(parseCheckPackYaml(textAt(readTip, path, baseRef)));
+  }
+  return { adopted, pinned, trustFiles: trustFilesAt(source, prefix, readTip, packTrustPaths(pinned)) };
+}
 function loadHead(source) {
   const abs = resolve14(source.cwd, source.policyPath);
   if (!existsSync13(abs))
@@ -24750,15 +24813,9 @@ function loadJudgingPolicy(source) {
     return local();
   const tip = resolveCommit(source, source.baseRef);
   const target = source.headRef === undefined ? "HEAD" : resolveCommit(source, source.headRef);
-  const prefix = gitText(source, ["rev-parse", "--show-prefix"], "Cannot locate the repository root").trim();
+  const prefix = repoPrefix(source);
   const readTip = commitReader(source, tip, prefix);
-  const trustFilesOf = (side) => new Map(trustAnchorPaths(side.policy, side.packs).flatMap((path) => {
-    const inRepo = insideRepo(source, prefix, path);
-    if (inRepo === undefined)
-      return [];
-    const state = readTip(inRepo);
-    return [[path, state.kind === "text" ? state.text : null]];
-  }));
+  const trustFilesOf = (side) => trustFilesAt(source, prefix, readTip, trustAnchorPaths(side.policy, side.packs));
   const policyPath = insideRepo(source, prefix, source.policyPath);
   if (policyPath === undefined) {
     const own = local();
@@ -24800,7 +24857,6 @@ async function resolvePlan(options) {
     for (const def of pack.checks) {
       checkDefs.set(def.id, { pack: pack.pack, def });
     }
-    return pack;
   };
   const judging = options.policyPath !== undefined ? loadJudgingPolicy({
     cwd,
@@ -24811,12 +24867,10 @@ async function resolvePlan(options) {
   }) : undefined;
   const policy = judging?.policy;
   const policySha = policy !== undefined ? await policySha256(policy) : undefined;
-  for (const pack of judging?.packs ?? [])
+  const named = loadNamedPacks(options.packs ?? [], { cwd, env, ...options.baseRef !== undefined ? { baseRef: options.baseRef } : {} });
+  for (const pack of [...named.adopted, ...judging?.packs ?? [], ...named.pinned])
     registerPack(pack);
-  const explicitPacks = [];
-  for (const packRef of options.packs ?? []) {
-    explicitPacks.push(registerPack(loadCheckPack(packRef, cwd)));
-  }
+  const explicitPacks = [...named.pinned, ...named.adopted];
   if (policy === undefined && explicitPacks.length === 0) {
     throw new GatesError("invalid_arguments", "Specify at least one --pack <ref> or --policy <file> (e.g. --pack launch-readiness@1)");
   }
@@ -24845,7 +24899,7 @@ async function resolvePlan(options) {
   for (const pack of explicitPacks) {
     for (const check of pack.checks) {
       if (!requiredMap.has(check.id)) {
-        requiredMap.set(check.id, { check_id: check.id, pack: pack.pack, rule_ids: [] });
+        requiredMap.set(check.id, { check_id: check.id, pack: checkDefs.get(check.id).pack, rule_ids: [] });
       }
     }
   }
@@ -24854,7 +24908,8 @@ async function resolvePlan(options) {
     requiredMap.set(MONOTONE_CHECK_ID, { check_id: MONOTONE_CHECK_ID, pack: MONOTONE_PACK, rule_ids: [] });
   const filterSet = options.checkFilter !== undefined && options.checkFilter.length > 0 ? new Set(options.checkFilter) : undefined;
   const plan = [...requiredMap.values()].filter((req) => filterSet === undefined || filterSet.has(req.check_id)).sort((a, b) => a.check_id.localeCompare(b.check_id));
-  return { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan };
+  const packTrustFiles = new Map([...judging?.trustFiles ?? [], ...named.trustFiles]);
+  return { cwd, env, judging, packTrustFiles, policy, policySha, checkDefs, gitCtx, deltas, plan };
 }
 
 // src/runner/evaluate.ts
@@ -24887,7 +24942,7 @@ async function runGates(options) {
   if (options.hosted !== undefined)
     assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
-  const { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan } = resolved;
+  const { cwd, env, judging, packTrustFiles, policy, policySha, checkDefs, gitCtx, deltas, plan } = resolved;
   const preflight = options.skipAttested !== undefined || options.hosted !== undefined ? await preflightChecks(resolved, options) : undefined;
   const signed = [];
   const mismatches = [];
@@ -24907,6 +24962,7 @@ async function runGates(options) {
     ...judging?.trustFiles !== undefined ? { trustFiles: judging.trustFiles } : {},
     env
   };
+  const packCtx = { ...runCtx, trustFiles: packTrustFiles };
   const attestations = [];
   for (const req of plan) {
     let result;
@@ -24936,7 +24992,7 @@ async function runGates(options) {
         const run = addressedRun(addressed, env);
         result = runShellCheck(run.check, { ...runCtx, env: run.env });
       } else {
-        result = await executeCheckDefinition(entry.def, cfg, runCtx);
+        result = await executeCheckDefinition(entry.def, cfg, packCtx);
       }
       const missed = outcome !== undefined && !isAttestedSkip(outcome) ? outcome : undefined;
       if (missed !== undefined) {
@@ -25604,7 +25660,7 @@ Options:
   --policy <file>              Path to gates-policy@2 YAML/JSON file (default: gates.yaml when present)
   --cwd <dir>                  Repository directory to evaluate (default: current directory)
   --check <id>                 Filter evaluation to specific check ID(s) (repeatable)
-  --base <ref>                 Git base ref: its policy judges the change, and path rules match the diff from it
+  --base <ref>                 Git base ref: its policy and packs judge the change, and path rules match the diff from it
   --head <ref>                 Git head ref (default: HEAD)
   --file <path>                Explicit changed file path for rule matching (repeatable)
   --label <name>               Pull request label(s), comma-separated or repeatable

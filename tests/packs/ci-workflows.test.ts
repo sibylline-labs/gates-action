@@ -122,6 +122,38 @@ jobs:
     expect((await run(TAG, empty)).verdict).toBe("pass");
   });
 
+  // admits: algorithmic: the expression tokenizer decides what reads the secrets context; each row is a form GitHub accepts or a lookalike that reads nothing.
+  test("sees every way an expression reads secrets, and no lookalike", async () => {
+    const verdict = async (value: string) =>
+      (await run(SECRET, repo({ "ci.yml": BRANCH_SECRET.replace("${{ secrets.REDIS_KEY }}", JSON.stringify(value)) }))).verdict;
+    const reads = [
+      "${{ secrets['K'] }}",
+      '${{ secrets["K"] }}',
+      "${{ secrets[ 'K' ] }}",
+      "${{ toJSON(secrets) }}",
+      "${{ secrets[matrix.name] }}",
+      "${{ SECRETS.* }}",
+      "${{ secrets.K || secrets.GITHUB_TOKEN }}",
+      "${{ secrets.GITHUB_TOKEN || secrets['K'] }}",
+      "${{ format('{0}', secrets.K) }}",
+      "${{ format('}}', secrets.K) }}",
+      "${{ github.sha }} and ${{ secrets.K }}",
+    ];
+    const lookalikes = [
+      '${{ secrets["GITHUB_TOKEN"] }}',
+      "${{ secrets['GITHUB_TOKEN'] }}",
+      "${{ secrets . github_token }}",
+      "${{ needs.secrets.outputs.K }}",
+      "${{ inputs . secrets }}",
+      "${{ fromJSON(inputs.x).secrets.K }}",
+      "${{ steps.import-secrets.outputs.K }}",
+      "${{ contains(github.ref, 'secrets.K') }}",
+      "${{ github.sha }} then secrets.K",
+    ];
+    expect(await Promise.all(reads.map(async (v) => `${v} ${await verdict(v)}`))).toEqual(reads.map((v) => `${v} fail`));
+    expect(await Promise.all(lookalikes.map(async (v) => `${v} ${await verdict(v)}`))).toEqual(lookalikes.map((v) => `${v} pass`));
+  });
+
   // admits: registry-wiring: the pack must be resolvable by id with both checks, or `gates eval --pack security-surface@1` fails with unknown_pack.
   test("registers security-surface@1 with both checks", () => {
     expect(getBuiltinPack("security-surface@1")?.checks.map((c) => c.id)).toEqual([TAG, SECRET]);

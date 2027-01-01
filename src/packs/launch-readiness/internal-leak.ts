@@ -15,6 +15,7 @@ import {
   DEFAULT_FORBIDDEN_PATHS,
   DEFAULT_SKIP_PATHS,
   DEVICE_USER_CODE_RE,
+  PEM_PRIVATE_KEY_RE,
   SECRET_LITERAL_RE,
   STANDARD_PREFIXES,
   TRACKER_KEY_RE,
@@ -97,7 +98,18 @@ export function runZeroInternalLeakCheck(
       if (dm[1] !== undefined) deviceCodes.add(dm[1]);
     }
 
-    const lines = text.replace(/\r\n/g, "\n").split("\n");
+    const normalized = text.replace(/\r\n/g, "\n");
+    for (const m of normalized.matchAll(PEM_PRIVATE_KEY_RE)) {
+      pushHit({
+        code: "internal_leak_detected",
+        severity: "error",
+        path: label,
+        line: normalized.slice(0, m.index).split("\n").length,
+        message: "Secret literal detected: PEM private key block",
+      });
+    }
+
+    const lines = normalized.split("\n");
     for (let i = 0; i < lines.length && diagnostics.length < maxFindings; i++) {
       const line = lines[i]!;
       const lower = line.toLowerCase();

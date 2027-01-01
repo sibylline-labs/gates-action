@@ -22,6 +22,13 @@ import {
 
 export const MANDATE_OFFLINE_PROOF_VERSION = "mandate-proof@1" as const;
 const MANDATE_LINK_TYP = "mandate-link+jws";
+const MANDATE_USE_TYP = "mandate-use+jws";
+/** A granted use is a stamp with `_tag` and `used_at` added. */
+const STAMP_KEYS: ReadonlySet<string> = new Set(["id", "use_id", "root_id", "scope", "chain_digest", "attestation", "_tag", "used_at"]);
+/** Every claim an issuer signs. One this code does not know may limit the stamp, so it is refused. */
+const STAMP_CLAIMS: ReadonlySet<string> = new Set(["use_id", "mandate_id", "root_id", "scope", "chain_digest", "iat", "iss", "org_id"]);
+
+const hasOnlyKeys = (value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean => Object.keys(value).every((key) => allowed.has(key));
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -231,6 +238,7 @@ export async function verifyMandateStamp(
   }
   if (
     !isRecord(stamp) ||
+    !hasOnlyKeys(stamp, STAMP_KEYS) ||
     typeof stamp.id !== "string" ||
     typeof stamp.use_id !== "string" ||
     typeof stamp.root_id !== "string" ||
@@ -241,7 +249,7 @@ export async function verifyMandateStamp(
     return { verified: false, reason: "malformed" };
   }
   const parsed = parseCompactJws(stamp.attestation, 4096);
-  if (parsed === null || parsed.header.alg !== "ES256" || !parsed.header.kid) {
+  if (parsed === null || parsed.header.alg !== "ES256" || parsed.header.typ !== MANDATE_USE_TYP || !parsed.header.kid) {
     return { verified: false, reason: "malformed" };
   }
   if (parsed.signature.length !== 64) return { verified: false, reason: "bad_signature" };
@@ -252,6 +260,7 @@ export async function verifyMandateStamp(
   const jwsRes = await verifyCompactEs256Jws(stamp.attestation, jwk);
   if (!jwsRes.ok) return { verified: false, reason: "bad_signature" };
   const p = jwsRes.payload;
+  if (!hasOnlyKeys(p, STAMP_CLAIMS)) return { verified: false, reason: "malformed" };
   if (
     p.use_id !== stamp.use_id ||
     p.mandate_id !== stamp.id ||

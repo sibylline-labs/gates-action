@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parse } from "yaml";
 
 describe("integration/action-compat", () => {
   // admits: integration: exercises scripts/resolve-mode.sh and scripts/run-v2.sh against real dist/gates.mjs to verify v1 backwards compatibility, v1 missing-token refusal, and zero-SaaS v2 execution.
@@ -198,4 +199,28 @@ rules:
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+
+  // admits: boundary-io: runs the real v1 step with a stand-in eris; the GitHub token reaches `gh` only through the environment the step itself declares.
+  test("the v1 step gives eris the job's GitHub token", () => {
+    const base = join(process.cwd(), ".scratch");
+    mkdirSync(base, { recursive: true });
+    const dir = mkdtempSync(join(base, "action-v1-"));
+    try {
+      const action = parse(readFileSync("action.yml", "utf8")) as { runs: { steps: ReadonlyArray<{ name: string; run: string; env: Record<string, string> }> } };
+      const step = action.runs.steps.find((s) => s.name === "Run gates (v1)")!;
+      const values: Readonly<Record<string, string>> = { "github.token": "job-token", "inputs.token": "gates-token", "inputs.registry": "surfaces.yml" };
+      const env = Object.fromEntries(
+        Object.entries(step.env).map(([name, value]) => [name, value.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_m, expr: string) => values[expr] ?? "")]),
+      );
+      const eris = join(dir, "eris");
+      writeFileSync(eris, '#!/bin/sh\necho "$GH_TOKEN|$ERIS_YAKS_TOKEN|$*"\n', { mode: 0o755 });
+      const res = spawnSync("bash", ["-c", step.run], {
+        env: { PATH: process.env.PATH, ERIS_BIN: eris, GITHUB_EVENT_PATH: "event.json", ...env },
+        encoding: "utf8",
+      });
+      expect(res.stdout.trim()).toBe("job-token|gates-token|gate ci --event event.json --registry surfaces.yml");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
