@@ -176,7 +176,7 @@ gates eval --policy gates.yaml --base origin/main --sign-key ephemeral \
 
 ## Hosted Gates v1 Compatibility (`eris gate ci`)
 
-Existing v1 workflows continue working with zero changes. When `token` is provided without `pack` or `policy`, the action installs [eris](https://github.com/sibylline-labs/eris) (verifying `SHA256SUMS`) and executes `eris gate ci`:
+Existing v1 workflows keep working; in a private repository, add the `pull-requests: read` permission shown below. When `token` is provided without `pack` or `policy`, the action installs [eris](https://github.com/sibylline-labs/eris) (verifying `SHA256SUMS`) and executes `eris gate ci`:
 
 ```yaml
 name: gates
@@ -201,7 +201,7 @@ jobs:
           token: ${{ secrets.GATES_TOKEN }}
 ```
 
-`eris gate ci` lists the open pull requests with the job's own token. In a private repository that needs `pull-requests: read`, so add it to an existing workflow.
+`eris gate ci` lists the open pull requests with the job's own token, which needs `pull-requests: read` in a private repository.
 
 ## Inputs & Outputs
 

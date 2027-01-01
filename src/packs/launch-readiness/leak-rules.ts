@@ -62,11 +62,19 @@ export const SECRET_LITERAL_RE = new RegExp(
   "g",
 );
 
-/** What may stand between a PEM header and its key: line breaks (or `\n` escapes), quotes, `+`, comment marks, PEM headers. */
-const PEM_GAP = String.raw`(?:[\s"'\x60,#*>|-]|\\+[nrt]|\+(?=[\s"'\x60])|\/\/(?=\s)|[A-Za-z]+-[A-Za-z]+: [^\n\\]{1,80}(?=[\n\\])){0,400}`;
+const PEM_BEGIN = "-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----";
+const PEM_END = "-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----";
+/** One base64 character. JSON may escape its slash. */
+const KEY_CHAR = String.raw`(?:[A-Za-z0-9+/=]|\\\/)`;
+const keyRunHas = (wanted: string): string => `(?=${KEY_CHAR}{0,31}${wanted})`;
 
-/** A private key block over the whole text: header, at least 40 base64 characters (`/` may be escaped), and an END marker. */
+/**
+ * A private key block over the whole text: a header, a run of key characters within 400 of it, and an END marker.
+ * What separates the lines is free, since source code joins them in many ways. The run mixes upper case, lower case
+ * and digits, so a path or a hex digest between two marker constants is not a key. Each gap stops at the next marker.
+ */
 export const PEM_PRIVATE_KEY_RE = new RegExp(
-  String.raw`-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----${PEM_GAP}(?:[A-Za-z0-9+/=]|\\\/){40}[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----`,
+  `${PEM_BEGIN}(?:(?!-----(?:BEGIN|END) )[\\s\\S]){0,400}?` +
+    `${keyRunHas("[A-Z]")}${keyRunHas("[a-z]")}${keyRunHas("[0-9]")}${KEY_CHAR}{32}(?:(?!-----BEGIN )[\\s\\S]){0,16384}?${PEM_END}`,
   "g",
 );

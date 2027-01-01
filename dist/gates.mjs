@@ -6947,7 +6947,7 @@ var require_public_api = __commonJS(function(exports) {
 
 // src/cli/main.ts
 import { appendFileSync as appendFileSync2, existsSync as existsSync16, mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname, resolve as resolve18 } from "node:path";
+import { dirname as dirname2, resolve as resolve18 } from "node:path";
 
 // src/core/canonical.ts
 var textEncoder = new TextEncoder;
@@ -9839,8 +9839,11 @@ var SECRET_LITERAL_RE = new RegExp([
   String.raw`\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}`,
   String.raw`\bAIza[0-9A-Za-z_-]{35}`
 ].join("|"), "g");
-var PEM_GAP = String.raw`(?:[\s"'\x60,#*>|-]|\\+[nrt]|\+(?=[\s"'\x60])|\/\/(?=\s)|[A-Za-z]+-[A-Za-z]+: [^\n\\]{1,80}(?=[\n\\])){0,400}`;
-var PEM_PRIVATE_KEY_RE = new RegExp(String.raw`-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----${PEM_GAP}(?:[A-Za-z0-9+/=]|\\\/){40}[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----`, "g");
+var PEM_BEGIN = "-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----";
+var PEM_END = "-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----";
+var KEY_CHAR = String.raw`(?:[A-Za-z0-9+/=]|\\\/)`;
+var keyRunHas = (wanted) => `(?=${KEY_CHAR}{0,31}${wanted})`;
+var PEM_PRIVATE_KEY_RE = new RegExp(`${PEM_BEGIN}(?:(?!-----(?:BEGIN|END) )[\\s\\S]){0,400}?` + `${keyRunHas("[A-Z]")}${keyRunHas("[a-z]")}${keyRunHas("[0-9]")}${KEY_CHAR}{32}(?:(?!-----BEGIN )[\\s\\S]){0,16384}?${PEM_END}`, "g");
 
 // src/packs/launch-readiness/internal-leak.ts
 var IGNORE_CONFIG_FILES = new Set([".gitignore", ".npmignore", ".dockerignore"]);
@@ -24396,7 +24399,7 @@ function evaluatePolicyRules(policy, packs, ctx) {
 
 // src/runner/policy-base.ts
 import { existsSync as existsSync13, lstatSync as lstatSync3, readFileSync as readFileSync13, realpathSync as realpathSync3 } from "node:fs";
-import { isAbsolute as isAbsolute2, posix as posix3, relative as relative5, resolve as resolve14 } from "node:path";
+import { basename as basename2, dirname, isAbsolute as isAbsolute2, posix as posix3, relative as relative5, resolve as resolve14 } from "node:path";
 
 // src/core/vocabulary.ts
 var CLASS_HEADING = /^##[ \t]+(?:Class[ \t]+)?([A-Z]+[0-9]+)(?:[ \t]+[—–-]|:)/;
@@ -24736,12 +24739,9 @@ function commitReader(source, sha, prefix) {
   const read = (path) => {
     const repoPath = posix3.normalize(posix3.join(prefix, path));
     const failure = `Cannot read ${path} at ${sha.slice(0, 12)}`;
-    const list = (paths) => gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", ...paths], failure).split("\x00");
-    const entry = list([repoPath])[0];
-    if (entry === "") {
-      const parents = repoPath.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
-      return { kind: parents.some((dir) => list([dir])[0].startsWith("120000 ")) ? "symlink" : "absent" };
-    }
+    const entry = gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", repoPath], failure).split("\x00")[0];
+    if (entry === "")
+      return { kind: "absent" };
     const [mode, type, blob] = entry.split(/[ \t]/);
     if (mode === "120000")
       return { kind: "symlink" };
@@ -24755,16 +24755,34 @@ function commitReader(source, sha, prefix) {
     return state;
   };
 }
+function absentAt(source, sha, prefix, read, path) {
+  if (read(path).kind !== "absent")
+    return false;
+  const parts = posix3.normalize(posix3.join(prefix, path)).split("/");
+  for (let depth = 1;depth < parts.length; depth++) {
+    const entry = gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", parts.slice(0, depth).join("/")], `Cannot read ${path}`);
+    if (/^(?:120000|160000) /.test(entry))
+      throw unresolved3(`${path} at ${sha.slice(0, 12)} is below a symlink or submodule`);
+  }
+  return true;
+}
 function textAt(read, path, where) {
   const state = read(path);
   if (state.kind !== "text")
     throw unresolved3(`${path} at ${where} is ${state.kind === "absent" ? "missing" : "a symlink"}`);
   return state.text;
 }
+function realPath(path) {
+  if (existsSync13(path))
+    return realpathSync3(path);
+  const parent = dirname(path);
+  return parent === path ? path : resolve14(realPath(parent), basename2(path));
+}
 function insideRepo(source, prefix, path) {
   const abs = resolve14(source.cwd, path);
-  for (const cwd of [source.cwd, realpathSync3(source.cwd)]) {
-    const fromCwd = relative5(cwd, abs).replaceAll("\\", "/");
+  const realCwd = realpathSync3(source.cwd);
+  for (const [cwd, target] of [[source.cwd, abs], [realCwd, abs], [realCwd, realPath(abs)]]) {
+    const fromCwd = relative5(cwd, target).replaceAll("\\", "/");
     if (!isAbsolute2(fromCwd) && !/^\.\.(\/|$)/.test(posix3.normalize(posix3.join(prefix, fromCwd))))
       return fromCwd;
   }
@@ -24786,14 +24804,15 @@ function loadNamedPacks(refs, source) {
     return { adopted: [], pinned: refs.map(fromDisk), trustFiles: new Map };
   }
   const prefix = repoPrefix(source);
-  const readTip = commitReader(source, resolveCommit(source, baseRef), prefix);
+  const tip = resolveCommit(source, baseRef);
+  const readTip = commitReader(source, tip, prefix);
   const adopted = [];
   const pinned = [];
   for (const ref of refs) {
     const path = getBuiltinPack(ref) === undefined ? insideRepo(source, prefix, ref) : undefined;
     if (path === undefined)
       pinned.push(fromDisk(ref));
-    else if (readTip(path).kind === "absent")
+    else if (absentAt(source, tip, prefix, readTip, path))
       adopted.push(fromDisk(ref));
     else
       pinned.push(parseCheckPackYaml(textAt(readTip, path, baseRef)));
@@ -24826,7 +24845,7 @@ function loadJudgingPolicy(source) {
     return { policy, packs: policy.packs.map((ref) => getBuiltinPack(ref) ?? parseCheckPackYaml(textAt(read, ref, where))) };
   };
   const filesAt = (read, paths) => new Map(paths.filter((path) => !isAbsolute2(path)).map((path) => [path, read(path)]));
-  if (readTip(policyPath).kind === "absent")
+  if (absentAt(source, tip, prefix, readTip, policyPath))
     return local();
   const bar = sideAt(readTip, source.baseRef);
   const trustFiles = trustFilesOf(bar);
@@ -25909,13 +25928,13 @@ async function runCli(argv, io = DEFAULT_IO) {
       io.stderr("warning: nothing was signed: no shell check with inputs ran");
     if (parsed.outPath !== undefined) {
       const absOut = resolve18(cwd, parsed.outPath);
-      mkdirSync2(dirname(absOut), { recursive: true });
+      mkdirSync2(dirname2(absOut), { recursive: true });
       writeFileSync2(absOut, `${JSON.stringify(written, null, 2)}
 `, "utf8");
     }
     if (parsed.prCommentPath !== undefined && prCommentBody !== undefined) {
       const absComment = resolve18(cwd, parsed.prCommentPath);
-      mkdirSync2(dirname(absComment), { recursive: true });
+      mkdirSync2(dirname2(absComment), { recursive: true });
       writeFileSync2(absComment, prCommentBody, "utf8");
     }
     if (parsed.githubStepSummary !== undefined && parsed.githubStepSummary.length > 0) {

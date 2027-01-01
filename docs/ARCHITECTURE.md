@@ -88,7 +88,7 @@ With `--base <ref>` (action input `base-ref`), a change cannot lower the bar it 
 
 - Rules, packs, check config, receipt defaults and signing-key files (`jwks_path`) are read from `<ref>`. A repository whose `<ref>` has no policy yet is judged by the change's own policy, as is a policy file kept outside the repository.
 - The change's copy is compared with the merge-base. Any difference emits a `policy/monotone` attestation: tightening passes, widening fails with `policy_widened`. When nothing differs, no attestation is added.
-- A base that cannot be read, or a policy or pack that `<ref>` holds behind a symlink, fails with `policy_base_unresolved`.
+- A base that cannot be read, or a policy or pack that `<ref>` holds as a symlink or below a symlink or submodule, fails with `policy_base_unresolved`.
 
 | Tighter | Wider |
 | --- | --- |

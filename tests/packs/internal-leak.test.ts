@@ -106,13 +106,18 @@ describe("packs/launch-readiness/zero-internal-leak", () => {
       joined: [`const k = "${begin()}\\n" +`, ...body.map((l) => `  "${l}\\n" +`), `  "${end()}";`].join("\n"),
       encrypted: [begin("RSA "), "Proc-Type: 4,ENCRYPTED", ["DEK-Info: AES", "-128-CBC,00112233445566778899AABBCCDDEEFF"].join(""), "", ...body, end("RSA ")].join("\n"),
       comment: [begin(), ...body, end()].map((l) => `// ${l}`).join("\n"),
+      continued: [`const char *k = "${begin()}\\n\\`, ...body.map((l) => `${l}\\n\\`), `${end()}";`].join("\n"),
+      bytes: [`k = (b"${begin()}\\n"`, ...body.map((l) => `     b"${l}\\n"`), `     b"${end()}")`].join("\n"),
+      echoed: [begin(), ...body, end()].map((l) => `echo "${l}" >> key.pem`).join("\n"),
+      html: [begin(), ...body, end()].join("<br>"),
+      narrow: [begin(), ...body.join("").match(/.{1,32}/g)!, end()].join("\n"),
       afterMarker: [`const HEADER = "${begin()}";`, begin(), ...body, end()].join("\n"),
     };
-    const integrity = `sha512-${body.join("")}`;
+    const between = `import { x } from "packages/server/src/modules/auth/providers/remote";\nconst digest = "${"0a1b2c3d".repeat(8)}";`;
     const mentions: Readonly<Record<string, string>> = {
       header: `if (pem.includes("${begin("RSA ")}")) return;`,
       stripped: `pem.replace("${begin()}", "").replace("${end()}", "")`,
-      constants: `const A = "${begin()}";\nconst integrity = "${integrity}";\nconst B = "${end()}";`,
+      constants: `const A = "${begin()}";\n${between}\nconst B = "${end()}";`,
       docs: [begin(), "...", end()].join("\n"),
     };
     const scan = (text: string) => {
@@ -129,7 +134,8 @@ describe("packs/launch-readiness/zero-internal-leak", () => {
     const findings = (texts: Readonly<Record<string, string>>) =>
       Object.entries(texts).map(([name, text]) => `${name}: ${(scan(text).diagnostics ?? []).map((d) => d.line).join()}`);
     expect(findings(keys)).toEqual([
-      "lines: 2", "crlf: 2", "yaml: 3", "escaped: 2", "slashes: 2", "joined: 2", "encrypted: 2", "comment: 2", "afterMarker: 3",
+      "lines: 2", "crlf: 2", "yaml: 3", "escaped: 2", "slashes: 2", "joined: 2", "encrypted: 2", "comment: 2",
+      "continued: 2", "bytes: 2", "echoed: 2", "html: 2", "narrow: 2", "afterMarker: 3",
     ]);
     expect(findings(mentions)).toEqual(Object.keys(mentions).map((name) => `${name}: `));
     expect(JSON.stringify(scan(begin() + body.join("\n") + end()))).not.toContain(body[0]!.slice(0, 20));

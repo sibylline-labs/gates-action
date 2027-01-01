@@ -19,7 +19,7 @@ Every error or refusal emitted by `gates` carries a stable snake-case code decla
 **Fix:** Ensure `schema: gates-policy@2`, unique keys, valid `when` predicates, and non-empty `rules`.
 
 ### `policy_base_unresolved`
-**Cause:** `--base` was given with a policy or a pack file, but the base ref, the merge-base, or a policy or pack file there could not be read (a shallow clone, an unknown ref, or a file that is a symlink or sits below a symlinked directory there). The run refuses, because an unread base would leave every path rule unmatched.
+**Cause:** `--base` was given with a policy or a pack file, but the base ref, the merge-base, or a policy or pack file there could not be read (a shallow clone, an unknown ref, or a file that is a symlink, or is below a symlink or submodule, there). The run refuses, because an unread base would leave every path rule unmatched.
 **Fix:** Check out with `fetch-depth: 0`, pass a ref that exists, and keep the policy and packs regular files, named by their real path.
 
 ### `policy_widened`

@@ -287,6 +287,9 @@ describe("integration/policy-base", () => {
     put(edited, { "proof.json": await stamp(signer, scope) });
     expect(await named(edited)).toEqual(["local/check:fail", "local/deploy:pass"]);
     expect(await named(edited, { packs: [join(edited, "pack.yaml")] })).toEqual(["local/check:fail", "local/deploy:pass"]);
+    const alias = `${edited}-alias`;
+    symlinkSync(edited, alias);
+    expect(await named(edited, { packs: [join(alias, "pack.yaml")] })).toEqual(["local/check:fail", "local/deploy:pass"]);
     rmSync(join(edited, "pack.yaml"));
     expect(await named(edited)).toEqual(["local/check:fail", "local/deploy:pass"]);
 
@@ -304,8 +307,8 @@ describe("integration/policy-base", () => {
     expect(await named(governed, { packs: ["new.yaml"], policyPath: "gates.yaml", checkFilter: ["local/check"] })).toEqual(["local/check:fail"]);
   });
 
-  // admits: boundary-io: git lists nothing below a symlinked directory, which reads like a file the base does not have.
-  test("a base pack or policy behind a symlink refuses the run", async () => {
+  // admits: boundary-io: git lists nothing below a symlinked directory or a submodule, which reads like a file the base does not have.
+  test("a base pack or policy behind a symlink or submodule refuses the run", async () => {
     const pack = "schema: check-pack@1\npack: local@1\nchecks:\n  - { id: local/check, kind: shell, command: [\"true\"] }\n";
     const dir = await pullRequest({}, null, { "real/pack.yaml": pack, "real/gates.yaml": POLICY });
     git(dir, "checkout", "-q", "main");
@@ -315,7 +318,11 @@ describe("integration/policy-base", () => {
     git(dir, "commit", "-qm", "links");
     git(dir, "checkout", "-qB", "change");
     const refused = { code: "policy_base_unresolved" };
-    for (const ref of ["linked/pack.yaml", "pack.yaml"]) {
+    git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},vendored`);
+    git(dir, "commit", "-qm", "submodule");
+    git(dir, "branch", "-f", "main");
+    put(dir, { "vendored/pack.yaml": pack });
+    for (const ref of ["linked/pack.yaml", "pack.yaml", "vendored/pack.yaml"]) {
       await expect(evaluateGates({ cwd: dir, packs: [ref], baseRef: "main", env: PR_ENV })).rejects.toMatchObject(refused);
     }
     await expect(evaluate(dir, { policyPath: "linked/gates.yaml" })).rejects.toMatchObject(refused);

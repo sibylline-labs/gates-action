@@ -6,7 +6,7 @@
  */
 
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, posix, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import { parseCheckPackYaml, type CheckPackV1 } from "../core/check-pack";
 import { GatesError } from "../core/errors";
 import { parseGatesPolicyYaml, type GatesPolicyV2 } from "../core/policy";
@@ -72,14 +72,8 @@ function commitReader(source: BaseSource, sha: string, prefix: string): ReadFile
   const read: ReadFile = (path) => {
     const repoPath = posix.normalize(posix.join(prefix, path));
     const failure = `Cannot read ${path} at ${sha.slice(0, 12)}`;
-    const list = (paths: ReadonlyArray<string>): ReadonlyArray<string> =>
-      gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", ...paths], failure).split("\0");
-    const entry = list([repoPath])[0]!;
-    if (entry === "") {
-      // Git lists nothing below a symlinked directory, so a file reached through one only looks absent.
-      const parents = repoPath.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
-      return { kind: parents.some((dir) => list([dir])[0]!.startsWith("120000 ")) ? "symlink" : "absent" };
-    }
+    const entry = gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", repoPath], failure).split("\0")[0]!;
+    if (entry === "") return { kind: "absent" };
     const [mode, type, blob] = entry.split(/[ \t]/);
     if (mode === "120000") return { kind: "symlink" };
     if (type !== "blob") throw unresolved(`${failure}: not a regular file`);
@@ -92,17 +86,36 @@ function commitReader(source: BaseSource, sha: string, prefix: string): ReadFile
   };
 }
 
+/** Whether a commit holds no such file. Git lists nothing below a symlink or a submodule, so a path through one refuses the run. */
+function absentAt(source: BaseSource, sha: string, prefix: string, read: ReadFile, path: string): boolean {
+  if (read(path).kind !== "absent") return false;
+  const parts = posix.normalize(posix.join(prefix, path)).split("/");
+  for (let depth = 1; depth < parts.length; depth++) {
+    const entry = gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", parts.slice(0, depth).join("/")], `Cannot read ${path}`);
+    if (/^(?:120000|160000) /.test(entry)) throw unresolved(`${path} at ${sha.slice(0, 12)} is below a symlink or submodule`);
+  }
+  return true;
+}
+
 function textAt(read: ReadFile, path: string, where: string): string {
   const state = read(path);
   if (state.kind !== "text") throw unresolved(`${path} at ${where} is ${state.kind === "absent" ? "missing" : "a symlink"}`);
   return state.text;
 }
 
-/** A path relative to the working directory, or `undefined` when it lives outside the repository. */
+/** The path with its links followed. What does not exist keeps its name. */
+function realPath(path: string): string {
+  if (existsSync(path)) return realpathSync(path);
+  const parent = dirname(path);
+  return parent === path ? path : resolve(realPath(parent), basename(path));
+}
+
+/** A path relative to the working directory, or `undefined` when it lives outside the repository however it is spelled. */
 function insideRepo(source: BaseSource, prefix: string, path: string): string | undefined {
   const abs = resolve(source.cwd, path);
-  for (const cwd of [source.cwd, realpathSync(source.cwd)]) {
-    const fromCwd = relative(cwd, abs).replaceAll("\\", "/");
+  const realCwd = realpathSync(source.cwd);
+  for (const [cwd, target] of [[source.cwd, abs], [realCwd, abs], [realCwd, realPath(abs)]] as const) {
+    const fromCwd = relative(cwd, target).replaceAll("\\", "/");
     if (!isAbsolute(fromCwd) && !/^\.\.(\/|$)/.test(posix.normalize(posix.join(prefix, fromCwd)))) return fromCwd;
   }
   return undefined;
@@ -128,13 +141,14 @@ export function loadNamedPacks(refs: ReadonlyArray<string>, source: BaseSource):
     return { adopted: [], pinned: refs.map(fromDisk), trustFiles: new Map() };
   }
   const prefix = repoPrefix(source);
-  const readTip = commitReader(source, resolveCommit(source, baseRef), prefix);
+  const tip = resolveCommit(source, baseRef);
+  const readTip = commitReader(source, tip, prefix);
   const adopted: Array<CheckPackV1> = [];
   const pinned: Array<CheckPackV1> = [];
   for (const ref of refs) {
     const path = getBuiltinPack(ref) === undefined ? insideRepo(source, prefix, ref) : undefined;
     if (path === undefined) pinned.push(fromDisk(ref));
-    else if (readTip(path).kind === "absent") adopted.push(fromDisk(ref));
+    else if (absentAt(source, tip, prefix, readTip, path)) adopted.push(fromDisk(ref));
     else pinned.push(parseCheckPackYaml(textAt(readTip, path, baseRef)));
   }
   return { adopted, pinned, trustFiles: trustFilesAt(source, prefix, readTip, packTrustPaths(pinned)) };
@@ -172,7 +186,7 @@ export function loadJudgingPolicy(source: PolicySource): JudgingPolicy {
   const filesAt = (read: ReadFile, paths: ReadonlyArray<string>): ReadonlyMap<string, FileState> =>
     new Map(paths.filter((path) => !isAbsolute(path)).map((path) => [path, read(path)]));
 
-  if (readTip(policyPath).kind === "absent") return local();
+  if (absentAt(source, tip, prefix, readTip, policyPath)) return local();
   const bar = sideAt(readTip, source.baseRef);
   const trustFiles = trustFilesOf(bar);
 
