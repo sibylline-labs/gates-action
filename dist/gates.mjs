@@ -6947,7 +6947,7 @@ var require_public_api = __commonJS(function(exports) {
 
 // src/cli/main.ts
 import { appendFileSync as appendFileSync2, existsSync as existsSync16, mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname, resolve as resolve18 } from "node:path";
+import { dirname as dirname2, resolve as resolve18 } from "node:path";
 
 // src/core/canonical.ts
 var textEncoder = new TextEncoder;
@@ -7651,6 +7651,10 @@ function findCoveringMandateScope(parentScopes, requiredScope) {
 // src/core/mandate-verify.ts
 var MANDATE_OFFLINE_PROOF_VERSION = "mandate-proof@1";
 var MANDATE_LINK_TYP = "mandate-link+jws";
+var MANDATE_USE_TYP = "mandate-use+jws";
+var STAMP_KEYS = new Set(["id", "use_id", "root_id", "scope", "chain_digest", "attestation", "_tag", "used_at"]);
+var STAMP_CLAIMS = new Set(["use_id", "mandate_id", "root_id", "scope", "chain_digest", "iat", "iss", "org_id"]);
+var hasOnlyKeys = (value, allowed) => Object.keys(value).every((key) => allowed.has(key));
 var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isNonNegInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 function rootKeyProblem(root, options) {
@@ -7781,11 +7785,11 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
   if (jwks === undefined || jwks === null || !isRecord3(jwks) || !Array.isArray(jwks.keys)) {
     return { verified: false, reason: "jwks_unavailable" };
   }
-  if (!isRecord3(stamp) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
+  if (!isRecord3(stamp) || !hasOnlyKeys(stamp, STAMP_KEYS) || typeof stamp.id !== "string" || typeof stamp.use_id !== "string" || typeof stamp.root_id !== "string" || typeof stamp.scope !== "string" || typeof stamp.chain_digest !== "string" || typeof stamp.attestation !== "string") {
     return { verified: false, reason: "malformed" };
   }
   const parsed = parseCompactJws(stamp.attestation, 4096);
-  if (parsed === null || parsed.header.alg !== "ES256" || !parsed.header.kid) {
+  if (parsed === null || parsed.header.alg !== "ES256" || parsed.header.typ !== MANDATE_USE_TYP || !parsed.header.kid) {
     return { verified: false, reason: "malformed" };
   }
   if (parsed.signature.length !== 64)
@@ -7799,6 +7803,8 @@ async function verifyMandateStamp(stamp, jwks, options = {}) {
   if (!jwsRes.ok)
     return { verified: false, reason: "bad_signature" };
   const p = jwsRes.payload;
+  if (!hasOnlyKeys(p, STAMP_CLAIMS))
+    return { verified: false, reason: "malformed" };
   if (p.use_id !== stamp.use_id || p.mandate_id !== stamp.id || p.root_id !== stamp.root_id || p.scope !== stamp.scope || p.chain_digest !== stamp.chain_digest) {
     return { verified: false, reason: "stamp_mismatch" };
   }
@@ -9013,13 +9019,23 @@ function walkWorkspaceFiles(root, dir = root, acc = []) {
   }
   return acc;
 }
+function findMergeBase(base, head, label, options) {
+  const res = runCommand(["git", "merge-base", "--all", "--end-of-options", base, head], { cwd: options.cwd, env: options.env, timeoutMs: 15000, raw: true });
+  const [sha, ...others] = res.status === 0 ? res.stdout.split(`
+`).filter(Boolean) : [];
+  if (sha === undefined)
+    return { ok: false, error: `No merge-base with ${label}; fetch full history (fetch-depth: 0) and pass a base ref that exists` };
+  if (others.length > 0)
+    return { ok: false, error: `${others.length + 1} merge-bases with ${label}, so the change has no single starting point. Merge ${label} into the change` };
+  return { ok: true, sha };
+}
 async function resolveGitContext(options) {
   const head = runCommand(["git", "rev-parse", "HEAD"], { cwd: options.cwd, env: options.env, timeoutMs: 1e4 });
   const isGitRepo = head.status === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim());
   let branch;
   let changedFiles;
   let subjectSha;
-  let diffFailed = false;
+  let diffError;
   let actor = options.actorOverride ?? options.env.GITHUB_ACTOR ?? "";
   if (isGitRepo) {
     subjectSha = head.stdout.trim();
@@ -9037,18 +9053,16 @@ async function resolveGitContext(options) {
       changedFiles = [...options.explicitFiles];
     } else if (options.baseRef !== undefined && options.baseRef.length > 0) {
       const target = options.headRef ?? "HEAD";
-      const diff = runCommand(["git", "diff", "--name-only", "--no-renames", "-z", `${options.baseRef}...${target}`], {
-        cwd: options.cwd,
-        env: options.env,
-        timeoutMs: 15000,
-        raw: true
-      });
-      diffFailed = diff.status !== 0;
-      changedFiles = !diffFailed ? diff.stdout.split("\x00").filter(Boolean) : [];
+      const fork = findMergeBase(options.baseRef, target, options.baseRef, options);
+      const diff = fork.ok ? runCommand(["git", "diff", "--name-only", "--no-renames", "-z", fork.sha, target, "--"], { cwd: options.cwd, env: options.env, timeoutMs: 15000, raw: true }) : undefined;
+      if (!fork.ok)
+        diffError = fork.error;
+      else if (diff?.status !== 0)
+        diffError = "git diff failed";
+      changedFiles = diff?.status === 0 ? diff.stdout.split("\x00").filter(Boolean) : [];
     } else {
-      const ls = runCommand(["git", "ls-files"], { cwd: options.cwd, env: options.env, timeoutMs: 15000 });
-      changedFiles = ls.status === 0 ? ls.stdout.split(`
-`).filter(Boolean) : [];
+      const ls = runCommand(["git", "ls-files", "-z"], { cwd: options.cwd, env: options.env, timeoutMs: 15000, raw: true });
+      changedFiles = ls.status === 0 ? ls.stdout.split("\x00").filter(Boolean) : [];
     }
   } else {
     changedFiles = options.explicitFiles !== undefined ? [...options.explicitFiles] : walkWorkspaceFiles(options.cwd).sort();
@@ -9062,7 +9076,7 @@ async function resolveGitContext(options) {
     subjectSha,
     ...branch !== undefined ? { branch } : {},
     changedFiles: [...new Set(changedFiles)].sort(),
-    diffFailed,
+    ...diffError !== undefined ? { diffError } : {},
     actor
   };
 }
@@ -9831,9 +9845,13 @@ var SECRET_LITERAL_RE = new RegExp([
   String.raw`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`,
   String.raw`\bxox[baprs]-[0-9A-Za-z-]{10,}`,
   String.raw`\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}`,
-  String.raw`\bAIza[0-9A-Za-z_-]{35}`,
-  String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`
+  String.raw`\bAIza[0-9A-Za-z_-]{35}`
 ].join("|"), "g");
+var PEM_BEGIN = "-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----";
+var PEM_END = "-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----";
+var KEY_CHAR = String.raw`(?:[A-Za-z0-9+/=]|\\\/)`;
+var keyRunHas = (wanted) => `(?=${KEY_CHAR}{0,31}${wanted})`;
+var PEM_PRIVATE_KEY_RE = new RegExp(`${PEM_BEGIN}(?:(?!-----(?:BEGIN|END) )[\\s\\S]){0,400}?` + `${keyRunHas("[A-Z]")}${keyRunHas("[a-z]")}${keyRunHas("[0-9]")}${KEY_CHAR}{32}(?:(?!-----BEGIN )[\\s\\S]){0,16384}?${PEM_END}`, "g");
 
 // src/packs/launch-readiness/internal-leak.ts
 var IGNORE_CONFIG_FILES = new Set([".gitignore", ".npmignore", ".dockerignore"]);
@@ -9914,8 +9932,19 @@ function runZeroInternalLeakCheck(config, ctx) {
       if (dm[1] !== undefined)
         deviceCodes.add(dm[1]);
     }
-    const lines = text.replace(/\r\n/g, `
-`).split(`
+    const normalized = text.replace(/\r\n/g, `
+`);
+    for (const m of normalized.matchAll(PEM_PRIVATE_KEY_RE)) {
+      pushHit({
+        code: "internal_leak_detected",
+        severity: "error",
+        path: label,
+        line: normalized.slice(0, m.index).split(`
+`).length,
+        message: "Secret literal detected: PEM private key block"
+      });
+    }
+    const lines = normalized.split(`
 `);
     for (let i = 0;i < lines.length && diagnostics.length < maxFindings; i++) {
       const line = lines[i];
@@ -21660,7 +21689,8 @@ import { existsSync as existsSync7, readdirSync as readdirSync5, readFileSync as
 import { join as join7 } from "node:path";
 var MAX_WORKFLOW_BYTES = 1048576;
 var WORKFLOW_FILE_RE = /\.ya?ml$/;
-var SECRET_REF_RE = /\$\{\{[^}]*\bsecrets\.([A-Za-z0-9_]+)/g;
+var EXPRESSION_RE = /\$\{\{((?:'[^']*'|[^'}]+|\}(?!\}))*)/g;
+var REFERENCE_RE = /'[^']*'|"[^"]*"|(\.\s*)?([A-Za-z_][\w-]*)(?:\s*(?:\.\s*([\w-]+)|\[\s*(?:'([^']*)'|"([^"]*)")\s*\]))?/g;
 var DEPLOY_RE = /\b(?:deploy|release|publish|ship|wrangler|kubectl\s+apply|terraform\s+apply|docker\s+push|npm\s+publish|gh\s+release)\b/i;
 var ANCESTRY_RE = /\bmerge-base\s+--is-ancestor\b/;
 function isRecord16(v) {
@@ -21704,14 +21734,24 @@ function pushesArbitraryBranches(on) {
     return true;
   return !(("tags" in f) || ("tags-ignore" in f));
 }
-function secretRefs(value) {
-  const text = JSON.stringify(value) ?? "";
-  let n = 0;
-  for (const m of text.matchAll(SECRET_REF_RE)) {
-    if (m[1] !== "GITHUB_TOKEN")
-      n++;
+function readsSecrets(text) {
+  for (const [, expression] of text.matchAll(EXPRESSION_RE)) {
+    for (const [, property, name, dotted, single, double] of expression.matchAll(REFERENCE_RE)) {
+      if (property !== undefined || name?.toLowerCase() !== "secrets")
+        continue;
+      if ((dotted ?? single ?? double)?.toUpperCase() !== "GITHUB_TOKEN")
+        return true;
+    }
   }
-  return n;
+  return false;
+}
+function anyReadsSecrets(value) {
+  let found = false;
+  JSON.stringify(value, (key, leaf) => {
+    found ||= readsSecrets(key) || typeof leaf === "string" && readsSecrets(leaf);
+    return leaf;
+  });
+  return found;
 }
 function jobFacts(id, job) {
   const body = isRecord16(job) ? job : {};
@@ -21723,7 +21763,7 @@ function jobFacts(id, job) {
     id,
     hasEnvironment,
     deploys: DEPLOY_RE.test(text),
-    readsSecrets: inheritsSecrets || secretRefs(job) > 0
+    readsSecrets: inheritsSecrets || anyReadsSecrets(job)
   };
 }
 function scanWorkflowSource(file, source) {
@@ -21744,7 +21784,7 @@ function scanWorkflowSource(file, source) {
       pushTags: pushesTags(on),
       unguardedBranchTrigger: pushesArbitraryBranches(on) || names.includes("pull_request") || names.includes("pull_request_target"),
       hasAncestryCheck: ANCESTRY_RE.test(JSON.stringify(jobMap) ?? ""),
-      workflowReadsSecrets: secretRefs(rest) > 0,
+      workflowReadsSecrets: anyReadsSecrets(rest),
       jobs: Object.entries(jobMap).map(([id, job]) => jobFacts(id, job))
     }
   };
@@ -22343,10 +22383,10 @@ function globToRegExp(rawPattern) {
     if (ch === "*") {
       if (pattern[i + 1] === "*") {
         if (pattern[i + 2] === "/") {
-          re += "(?:.*/)?";
+          re += "(?:[\\s\\S]*/)?";
           i += 3;
         } else {
-          re += ".*";
+          re += "[\\s\\S]*";
           i += 2;
         }
       } else {
@@ -24367,7 +24407,7 @@ function evaluatePolicyRules(policy, packs, ctx) {
 
 // src/runner/policy-base.ts
 import { existsSync as existsSync13, lstatSync as lstatSync3, readFileSync as readFileSync13, realpathSync as realpathSync3 } from "node:fs";
-import { isAbsolute as isAbsolute2, posix as posix3, relative as relative5, resolve as resolve14 } from "node:path";
+import { basename as basename2, dirname, isAbsolute as isAbsolute2, posix as posix3, relative as relative5, resolve as resolve14 } from "node:path";
 
 // src/core/vocabulary.ts
 var CLASS_HEADING = /^##[ \t]+(?:Class[ \t]+)?([A-Z]+[0-9]+)(?:[ \t]+[—–-]|:)/;
@@ -24433,14 +24473,14 @@ function classifyVocabulary(base, head) {
 // src/core/policy-monotone.ts
 var same = (a, b) => canonicalJson(a ?? null) === canonicalJson(b ?? null);
 var minus = (a, b) => a.filter((x) => !b.includes(x));
+var jwksPaths = (holders) => holders.flatMap((h) => h?.jwks_path ?? []);
+var packTrustPaths = (packs) => [
+  ...new Set(jwksPaths(packs.flatMap((pack) => pack.checks)))
+];
 function trustAnchorPaths(policy, packs) {
-  const holders = [
-    policy.receipts,
-    ...policy.rules.flatMap((rule) => rule.require),
-    ...packs.flatMap((pack) => pack.checks)
-  ];
-  const paths = [...holders.map((h) => h?.jwks_path), policy.attestation_trust];
-  return [...new Set(paths.filter((p) => p !== undefined))];
+  const named = jwksPaths([policy.receipts, ...policy.rules.flatMap((rule) => rule.require)]);
+  const trust = policy.attestation_trust !== undefined ? [policy.attestation_trust] : [];
+  return [...new Set([...named, ...packTrustPaths(packs), ...trust])];
 }
 function governedPaths(policy, packs) {
   return [...new Set([...trustAnchorPaths(policy, packs), ...Object.values(policy.surfaces ?? {}).map((s) => s.class_taxonomy)])];
@@ -24693,6 +24733,7 @@ function gitText(source, args, failure) {
 function resolveCommit(source, ref) {
   return gitText(source, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], `Cannot resolve git ref "${ref}"`).trim();
 }
+var repoPrefix = (source) => gitText(source, ["rev-parse", "--show-prefix"], "Cannot locate the repository root").trim();
 var worktreeReader = (cwd) => (path) => {
   const stat = lstatSync3(resolve14(cwd, path), { throwIfNoEntry: false });
   if (stat === undefined)
@@ -24722,20 +24763,69 @@ function commitReader(source, sha, prefix) {
     return state;
   };
 }
+function absentAt(source, sha, prefix, read, path) {
+  if (read(path).kind !== "absent")
+    return false;
+  const parts = posix3.normalize(posix3.join(prefix, path)).split("/");
+  for (let depth = 1;depth < parts.length; depth++) {
+    const entry = gitText(source, ["ls-tree", "-z", "--full-tree", sha, "--", parts.slice(0, depth).join("/")], `Cannot read ${path}`);
+    if (/^(?:120000|160000) /.test(entry))
+      throw unresolved3(`${path} at ${sha.slice(0, 12)} is below a symlink or submodule`);
+  }
+  return true;
+}
 function textAt(read, path, where) {
   const state = read(path);
   if (state.kind !== "text")
     throw unresolved3(`${path} at ${where} is ${state.kind === "absent" ? "missing" : "a symlink"}`);
   return state.text;
 }
+function realPath(path) {
+  if (existsSync13(path))
+    return realpathSync3(path);
+  const parent = dirname(path);
+  return parent === path ? path : resolve14(realPath(parent), basename2(path));
+}
 function insideRepo(source, prefix, path) {
   const abs = resolve14(source.cwd, path);
-  for (const cwd of [source.cwd, realpathSync3(source.cwd)]) {
-    const fromCwd = relative5(cwd, abs).replaceAll("\\", "/");
+  const realCwd = realpathSync3(source.cwd);
+  for (const [cwd, target] of [[source.cwd, abs], [realCwd, abs], [realCwd, realPath(abs)]]) {
+    const fromCwd = relative5(cwd, target).replaceAll("\\", "/");
     if (!isAbsolute2(fromCwd) && !/^\.\.(\/|$)/.test(posix3.normalize(posix3.join(prefix, fromCwd))))
       return fromCwd;
   }
   return;
+}
+function trustFilesAt(source, prefix, read, paths) {
+  return new Map(paths.flatMap((path) => {
+    const inRepo = insideRepo(source, prefix, path);
+    if (inRepo === undefined)
+      return [];
+    const state = read(inRepo);
+    return [[path, state.kind === "text" ? state.text : null]];
+  }));
+}
+function loadNamedPacks(refs, source) {
+  const { baseRef } = source;
+  const fromDisk = (ref) => loadCheckPack(ref, source.cwd);
+  if (baseRef === undefined || baseRef.length === 0 || refs.every((ref) => getBuiltinPack(ref) !== undefined)) {
+    return { adopted: [], pinned: refs.map(fromDisk), trustFiles: new Map };
+  }
+  const prefix = repoPrefix(source);
+  const tip = resolveCommit(source, baseRef);
+  const readTip = commitReader(source, tip, prefix);
+  const adopted = [];
+  const pinned = [];
+  for (const ref of refs) {
+    const path = getBuiltinPack(ref) === undefined ? insideRepo(source, prefix, ref) : undefined;
+    if (path === undefined)
+      pinned.push(fromDisk(ref));
+    else if (absentAt(source, tip, prefix, readTip, path))
+      adopted.push(fromDisk(ref));
+    else
+      pinned.push(parseCheckPackYaml(textAt(readTip, path, baseRef)));
+  }
+  return { adopted, pinned, trustFiles: trustFilesAt(source, prefix, readTip, packTrustPaths(pinned)) };
 }
 function loadHead(source) {
   const abs = resolve14(source.cwd, source.policyPath);
@@ -24750,15 +24840,9 @@ function loadJudgingPolicy(source) {
     return local();
   const tip = resolveCommit(source, source.baseRef);
   const target = source.headRef === undefined ? "HEAD" : resolveCommit(source, source.headRef);
-  const prefix = gitText(source, ["rev-parse", "--show-prefix"], "Cannot locate the repository root").trim();
+  const prefix = repoPrefix(source);
   const readTip = commitReader(source, tip, prefix);
-  const trustFilesOf = (side) => new Map(trustAnchorPaths(side.policy, side.packs).flatMap((path) => {
-    const inRepo = insideRepo(source, prefix, path);
-    if (inRepo === undefined)
-      return [];
-    const state = readTip(inRepo);
-    return [[path, state.kind === "text" ? state.text : null]];
-  }));
+  const trustFilesOf = (side) => trustFilesAt(source, prefix, readTip, trustAnchorPaths(side.policy, side.packs));
   const policyPath = insideRepo(source, prefix, source.policyPath);
   if (policyPath === undefined) {
     const own = local();
@@ -24769,11 +24853,14 @@ function loadJudgingPolicy(source) {
     return { policy, packs: policy.packs.map((ref) => getBuiltinPack(ref) ?? parseCheckPackYaml(textAt(read, ref, where))) };
   };
   const filesAt = (read, paths) => new Map(paths.filter((path) => !isAbsolute2(path)).map((path) => [path, read(path)]));
-  if (readTip(policyPath).kind === "absent")
+  if (absentAt(source, tip, prefix, readTip, policyPath))
     return local();
   const bar = sideAt(readTip, source.baseRef);
   const trustFiles = trustFilesOf(bar);
-  const fork = gitText(source, ["merge-base", tip, target], `No merge-base between ${source.baseRef} and ${source.headRef ?? "HEAD"}`).trim();
+  const found = findMergeBase(tip, target, source.baseRef, source);
+  if (!found.ok)
+    throw new GatesError("policy_base_unresolved", found.error);
+  const fork = found.sha;
   const readFork = fork === tip ? readTip : commitReader(source, fork, prefix);
   if (readFork(policyPath).kind === "absent")
     return { ...bar, trustFiles, deltas: [] };
@@ -24795,12 +24882,13 @@ async function resolvePlan(options) {
   const env = options.env ?? process.env;
   const loadedPacks = new Map;
   const checkDefs = new Map;
-  const registerPack = (pack) => {
+  const registerPack = (pack, trustFiles) => {
     loadedPacks.set(pack.pack, pack);
     for (const def of pack.checks) {
-      checkDefs.set(def.id, { pack: pack.pack, def });
+      const keys = "jwks_path" in def ? def.jwks_path : undefined;
+      const held = keys !== undefined ? trustFiles?.get(keys) : undefined;
+      checkDefs.set(def.id, { pack: pack.pack, def, ...keys !== undefined && held !== undefined ? { trustFiles: new Map([[keys, held]]) } : {} });
     }
-    return pack;
   };
   const judging = options.policyPath !== undefined ? loadJudgingPolicy({
     cwd,
@@ -24811,12 +24899,12 @@ async function resolvePlan(options) {
   }) : undefined;
   const policy = judging?.policy;
   const policySha = policy !== undefined ? await policySha256(policy) : undefined;
-  for (const pack of judging?.packs ?? [])
+  const named = loadNamedPacks(options.packs ?? [], { cwd, env, ...options.baseRef !== undefined ? { baseRef: options.baseRef } : {} });
+  for (const pack of [...named.adopted, ...judging?.packs ?? []])
     registerPack(pack);
-  const explicitPacks = [];
-  for (const packRef of options.packs ?? []) {
-    explicitPacks.push(registerPack(loadCheckPack(packRef, cwd)));
-  }
+  for (const pack of named.pinned)
+    registerPack(pack, named.trustFiles);
+  const explicitPacks = [...named.pinned, ...named.adopted];
   if (policy === undefined && explicitPacks.length === 0) {
     throw new GatesError("invalid_arguments", "Specify at least one --pack <ref> or --policy <file> (e.g. --pack launch-readiness@1)");
   }
@@ -24828,8 +24916,8 @@ async function resolvePlan(options) {
     ...options.actor !== undefined ? { actorOverride: options.actor } : {},
     env
   });
-  if (policy !== undefined && gitCtx.diffFailed) {
-    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}; path rules would match nothing`);
+  if (policy !== undefined && gitCtx.diffError !== undefined) {
+    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}, and path rules would match nothing: ${gitCtx.diffError}`);
   }
   const requiredMap = new Map;
   if (policy !== undefined) {
@@ -24853,7 +24941,10 @@ async function resolvePlan(options) {
   if (deltas.length > 0)
     requiredMap.set(MONOTONE_CHECK_ID, { check_id: MONOTONE_CHECK_ID, pack: MONOTONE_PACK, rule_ids: [] });
   const filterSet = options.checkFilter !== undefined && options.checkFilter.length > 0 ? new Set(options.checkFilter) : undefined;
-  const plan = [...requiredMap.values()].filter((req) => filterSet === undefined || filterSet.has(req.check_id)).sort((a, b) => a.check_id.localeCompare(b.check_id));
+  const plan = [...requiredMap.values()].filter((req) => filterSet === undefined || filterSet.has(req.check_id)).map((req) => {
+    const own = req.pack === MONOTONE_PACK || req.mandate !== undefined || req.receipt !== undefined;
+    return own ? req : { ...req, pack: checkDefs.get(req.check_id)?.pack ?? req.pack };
+  }).sort((a, b) => a.check_id.localeCompare(b.check_id));
   return { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan };
 }
 
@@ -24936,7 +25027,7 @@ async function runGates(options) {
         const run = addressedRun(addressed, env);
         result = runShellCheck(run.check, { ...runCtx, env: run.env });
       } else {
-        result = await executeCheckDefinition(entry.def, cfg, runCtx);
+        result = await executeCheckDefinition(entry.def, cfg, entry.trustFiles !== undefined ? { ...runCtx, trustFiles: entry.trustFiles } : runCtx);
       }
       const missed = outcome !== undefined && !isAttestedSkip(outcome) ? outcome : undefined;
       if (missed !== undefined) {
@@ -25604,7 +25695,7 @@ Options:
   --policy <file>              Path to gates-policy@2 YAML/JSON file (default: gates.yaml when present)
   --cwd <dir>                  Repository directory to evaluate (default: current directory)
   --check <id>                 Filter evaluation to specific check ID(s) (repeatable)
-  --base <ref>                 Git base ref: its policy judges the change, and path rules match the diff from it
+  --base <ref>                 Git base ref: its policy and packs judge the change, and path rules match the diff from it
   --head <ref>                 Git head ref (default: HEAD)
   --file <path>                Explicit changed file path for rule matching (repeatable)
   --label <name>               Pull request label(s), comma-separated or repeatable
@@ -25853,13 +25944,13 @@ async function runCli(argv, io = DEFAULT_IO) {
       io.stderr("warning: nothing was signed: no shell check with inputs ran");
     if (parsed.outPath !== undefined) {
       const absOut = resolve18(cwd, parsed.outPath);
-      mkdirSync2(dirname(absOut), { recursive: true });
+      mkdirSync2(dirname2(absOut), { recursive: true });
       writeFileSync2(absOut, `${JSON.stringify(written, null, 2)}
 `, "utf8");
     }
     if (parsed.prCommentPath !== undefined && prCommentBody !== undefined) {
       const absComment = resolve18(cwd, parsed.prCommentPath);
-      mkdirSync2(dirname(absComment), { recursive: true });
+      mkdirSync2(dirname2(absComment), { recursive: true });
       writeFileSync2(absComment, prCommentBody, "utf8");
     }
     if (parsed.githubStepSummary !== undefined && parsed.githubStepSummary.length > 0) {

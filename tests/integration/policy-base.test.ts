@@ -41,7 +41,7 @@ const es256 = async (pair: CryptoKeyPair, bytes: Uint8Array<ArrayBuffer>): Promi
 async function stamp(pair: CryptoKeyPair, scope: string, org = "org_acme", rootId = "root_1"): Promise<Record<string, string>> {
   const ids = { use_id: "use_1", root_id: rootId, scope, chain_digest: "digest" };
   const claims = { ...ids, mandate_id: "mnd_1", org_id: org };
-  const signed = `${base64UrlEncode(utf8Encode(JSON.stringify({ alg: "ES256", kid: "v1" })))}.${base64UrlEncode(utf8Encode(JSON.stringify(claims)))}`;
+  const signed = `${base64UrlEncode(utf8Encode(JSON.stringify({ alg: "ES256", typ: "mandate-use+jws", kid: "v1" })))}.${base64UrlEncode(utf8Encode(JSON.stringify(claims)))}`;
   return { id: "mnd_1", ...ids, attestation: `${signed}.${await es256(pair, utf8Encode(signed))}` };
 }
 
@@ -266,5 +266,138 @@ describe("integration/policy-base", () => {
     expect(await withReceipt({ ...receipt, schema: "gate-receipt@v2" })).toBe("fail");
     expect(await withReceipt({ ...receipt, schema: "gate-receipt@v3", mandate: await stamp(stranger, PR_SCOPE) })).toBe("fail");
     expect(await withReceipt({ ...receipt, schema: "gate-receipt@v3", mandate: await stamp(signer, PR_SCOPE) })).toBe("waived");
+  });
+
+  // admits: integration: which copy of a pack judges a change depends on the base commit, the working tree and the policy's packs together.
+  test("a pack named on the command line is read from the base ref, with its key files", async () => {
+    const scope = "mandate:exec:run?cmd=deploy";
+    const pack = (command: string, name = "local") =>
+      `schema: check-pack@1\npack: ${name}@1\nchecks:\n  - { id: local/check, kind: shell, command: ["${command}"] }\n` +
+      `  - { id: local/deploy, kind: mandate-verify, proof_path: proof.json, required_scope: "${scope}", jwks_path: .gates/jwks.json, expected_org_id: org_acme }\n`;
+    const strangerKeys = { keys: [{ ...(await publicJwk(stranger)), kid: "v1" }] };
+    const named = async (cwd: string, extra: Partial<EvaluateGatesOptions> = {}) => {
+      const bundle = await evaluateGates({ cwd, packs: ["pack.yaml"], baseRef: "main", actor: "ci", env: PR_ENV, ...extra });
+      return bundle.attestations.map((a) => `${a.check_id}:${a.verdict}`);
+    };
+
+    const edited = await pullRequest({ "pack.yaml": pack("true"), ".gates/jwks.json": strangerKeys }, null, { "pack.yaml": pack("false") });
+    put(edited, { "proof.json": await stamp(stranger, scope) });
+    expect(await named(edited)).toEqual(["local/check:fail", "local/deploy:fail"]);
+    expect(await named(edited, { baseRef: "" })).toEqual(["local/check:pass", "local/deploy:pass"]);
+    put(edited, { "proof.json": await stamp(signer, scope) });
+    expect(await named(edited)).toEqual(["local/check:fail", "local/deploy:pass"]);
+    expect(await named(edited, { packs: [join(edited, "pack.yaml")] })).toEqual(["local/check:fail", "local/deploy:pass"]);
+    const alias = `${edited}-alias`;
+    symlinkSync(edited, alias);
+    expect(await named(edited, { packs: [join(alias, "pack.yaml")] })).toEqual(["local/check:fail", "local/deploy:pass"]);
+    rmSync(join(edited, "pack.yaml"));
+    expect(await named(edited)).toEqual(["local/check:fail", "local/deploy:pass"]);
+
+    const outside = join(root, "outside-pack.yaml");
+    writeFileSync(outside, pack("true"));
+    expect(await named(edited, { packs: [outside] })).toEqual(["local/check:pass", "local/deploy:pass"]);
+
+    // First adoption: the base holds no copy, so the change's own one judges, but it replaces nothing the base holds.
+    const added = await pullRequest({ "new.yaml": pack("true") }, null, { "pack.yaml": pack("false") });
+    put(added, { "proof.json": await stamp(signer, scope) });
+    expect(await named(added, { packs: ["new.yaml"] })).toEqual(["local/check:pass", "local/deploy:pass"]);
+    expect(await named(added, { packs: ["pack.yaml", "new.yaml"] })).toEqual(["local/check:fail", "local/deploy:pass"]);
+    const policy = "schema: gates-policy@2\npacks: [pack.yaml]\nrules:\n  - id: all\n    require: [local/check]\n";
+    const governed = await pullRequest({ "new.yaml": pack("true") }, policy, { "pack.yaml": pack("false") });
+    expect(await named(governed, { packs: ["new.yaml"], policyPath: "gates.yaml", checkFilter: ["local/check"] })).toEqual(["local/check:fail"]);
+  });
+
+  // admits: integration: two packs share a key path and a check id here; the definition that runs decides both the keys and the pack reported.
+  test("a check uses the keys and the name of the pack that defines it", async () => {
+    const scope = "mandate:exec:run?cmd=deploy";
+    const pack = (name: string, id: string) =>
+      `schema: check-pack@1\npack: ${name}@1\nchecks:\n  - { id: ${id}, kind: mandate-verify, proof_path: proof.json, required_scope: "${scope}", jwks_path: .gates/jwks.json, expected_org_id: org_acme }\n`;
+    const policy = (packs: string, id: string) => `schema: gates-policy@2\npacks: [${packs}]\nrules:\n  - id: all\n    require: [${id}]\n`;
+    const keys = { keys: [{ ...(await publicJwk(stranger)), kid: "v1" }] };
+    const base = { "held.yaml": pack("held", "held/deploy") };
+    const change = { "gates.yaml": policy("new.yaml", "new/deploy"), "new.yaml": pack("new", "new/deploy"), "clash.yaml": pack("clash", "held/deploy"), ".gates/jwks.json": keys };
+    const dir = await pullRequest(change, null, base);
+    put(dir, { "proof.json": await stamp(stranger, scope) });
+    const run = async (extra: Partial<EvaluateGatesOptions>) => (await evaluate(dir, extra)).attestations.map((a) => `${a.check_id}:${a.pack}:${a.verdict}`);
+    expect(await run({ packs: ["held.yaml"] })).toEqual(["held/deploy:held@1:fail", "new/deploy:new@1:pass"]);
+    put(dir, { "gates.yaml": policy("clash.yaml", "held/deploy") });
+    expect(await run({ packs: ["held.yaml"] })).toEqual(["held/deploy:held@1:fail"]);
+
+    // The check that names a key file reads it from the base; one that inherits the new policy's path reads the policy's own.
+    const inherits = pack("rest", "rest/deploy").replace(", jwks_path: .gates/jwks.json", "");
+    const both = `${pack("held", "held/deploy")}${inherits.split("\n")[3]}\n`;
+    const adopting = `schema: gates-policy@2\nreceipts: { jwks_path: .gates/jwks.json }\nrules:\n  - id: none\n    when: { paths: [none] }\n    require: [rest/deploy]\n`;
+    const shared = await pullRequest({ "gates.yaml": adopting, ".gates/jwks.json": keys }, null, { "held.yaml": pack("held", "held/deploy"), "rest.yaml": inherits, "both.yaml": both });
+    put(shared, { "proof.json": await stamp(stranger, scope) });
+    for (const packs of [["held.yaml", "rest.yaml"], ["both.yaml"]]) {
+      expect((await summary(shared, { packs })).map((row) => row.split(":").slice(0, 2).join(":"))).toEqual(["held/deploy:fail", "rest/deploy:pass"]);
+    }
+
+    const shadow = "schema: check-pack@1\npack: shadow@1\nchecks:\n  - { id: policy/monotone, kind: shell, command: [\"true\"] }\n";
+    const widened = await pullRequest({ "gates.yaml": WIDER, "shadow.yaml": shadow });
+    expect(await summary(widened, { packs: ["shadow.yaml"] })).toEqual(["policy/monotone:fail:policy_widened"]);
+  });
+
+  // admits: boundary-io: git lists nothing below a symlinked directory or a submodule, which reads like a file the base does not have.
+  test("a base pack or policy behind a symlink or submodule refuses the run", async () => {
+    const pack = "schema: check-pack@1\npack: local@1\nchecks:\n  - { id: local/check, kind: shell, command: [\"true\"] }\n";
+    const dir = await pullRequest({}, null, { "real/pack.yaml": pack, "real/gates.yaml": POLICY });
+    git(dir, "checkout", "-q", "main");
+    symlinkSync("real", join(dir, "linked"));
+    symlinkSync("real/pack.yaml", join(dir, "pack.yaml"));
+    git(dir, "add", "linked", "pack.yaml");
+    git(dir, "commit", "-qm", "links");
+    git(dir, "checkout", "-qB", "change");
+    const refused = { code: "policy_base_unresolved" };
+    git(dir, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},vendored`);
+    git(dir, "commit", "-qm", "submodule");
+    git(dir, "branch", "-f", "main");
+    put(dir, { "vendored/pack.yaml": pack });
+    for (const ref of ["linked/pack.yaml", "pack.yaml", "vendored/pack.yaml"]) {
+      await expect(evaluateGates({ cwd: dir, packs: [ref], baseRef: "main", env: PR_ENV })).rejects.toMatchObject(refused);
+    }
+    await expect(evaluate(dir, { policyPath: "linked/gates.yaml" })).rejects.toMatchObject(refused);
+    // A built-in pack is not part of any change, so it needs no readable base.
+    const builtin = await evaluateGates({ cwd: dir, packs: ["security-surface@1"], baseRef: "no-such-ref", env: PR_ENV });
+    expect(builtin.verdict).toBe("pass");
+  });
+
+  // admits: boundary-io: git offers several merge-bases for a criss-cross history and prints only one, chosen by commit date.
+  test("a history with more than one merge-base refuses the run until the base is merged in", async () => {
+    const dir = await pullRequest({ "src/auth.ts": "changed\n" });
+    git(dir, "branch", "first");
+    git(dir, "checkout", "-q", "main");
+    put(dir, { "src/auth.ts": "fixed\n" });
+    git(dir, "commit", "-qam", "fix");
+    git(dir, "branch", "fixed");
+    git(dir, "merge", "-q", "-s", "ours", "-m", "main takes change", "first");
+    git(dir, "checkout", "-q", "change");
+    git(dir, "merge", "-q", "-s", "ours", "-m", "change takes fix", "fixed");
+    const refused = { code: "policy_base_unresolved", message: expect.stringContaining("Merge main into the change") };
+    await expect(evaluate(dir)).rejects.toMatchObject(refused);
+    const outside = join(root, "outside-criss-cross.yaml");
+    writeFileSync(outside, POLICY);
+    await expect(evaluate(dir, { policyPath: outside })).rejects.toMatchObject(refused);
+    git(dir, "merge", "-q", "-s", "ours", "-m", "merge main", "main");
+    expect(await summary(dir)).toEqual(["receipt/adversarial-review:fail:receipt_missing"]);
+  });
+
+  // admits: boundary-io: git allows a newline in a file name and quotes the name unless asked for raw output.
+  test("a file name with a newline matches the rule for its directory", async () => {
+    const dir = await pullRequest({ "src/auth/a\nb.ts": "x\n" }, POLICY.replace("src/auth.ts", "src/auth/**"));
+    const missing = ["receipt/adversarial-review:fail:receipt_missing"];
+    expect(await summary(dir)).toEqual(missing);
+    expect(await summary(dir, { baseRef: "" })).toEqual(missing);
+  });
+
+  // admits: integration: a pack's key file and the policy's share one path here; only a policy on the base ref may say whose waiver counts.
+  test("a base pack's key file does not let a waiver count without a base policy", async () => {
+    const pack =
+      "schema: check-pack@1\npack: local@1\nchecks:\n  - { id: local/check, kind: shell, command: [\"false\"] }\n" +
+      "  - { id: local/deploy, kind: mandate-verify, proof_path: none.json, jwks_path: .gates/jwks.json }\n";
+    const dir = await pullRequest({ "gates.yaml": POLICY }, null, { "pack.yaml": pack });
+    put(dir, { "waiver.json": await stamp(signer, "mandate:gate:skip?gate=local/check&work_ref=github:acme/repo/pull/7", "org_acme", "mnd_1") });
+    const extra = { packs: ["pack.yaml"], waiverProofPath: "waiver.json", checkFilter: ["local/check"] };
+    expect((await evaluate(dir, extra)).attestations.map((a) => a.verdict)).toEqual(["fail"]);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * What a run requires: the policy (from the base ref when one is given), its packs, the git context
+ * What a run requires: the policy and packs (from the base ref when one is given), the git context
  * and the matched checks. `eval` and `plan` share it, so they cannot disagree about the work.
  */
 
@@ -7,10 +7,19 @@ import { resolve } from "node:path";
 import type { CheckDefinition, CheckPackV1 } from "../core/check-pack";
 import { GatesError } from "../core/errors";
 import { evaluatePolicyRules, policySha256, type ResolvedCheckRequirement } from "../core/policy";
-import { loadCheckPack } from "../packs/index";
 import { resolveGitContext } from "./exec";
 import { MONOTONE_CHECK_ID, MONOTONE_PACK } from "./monotone-check";
-import { loadJudgingPolicy } from "./policy-base";
+import { loadJudgingPolicy, loadNamedPacks } from "./policy-base";
+
+export interface RegisteredCheck {
+  readonly pack: string;
+  readonly def: CheckDefinition;
+  /**
+   * The base ref's copy of the key file this check names, for a pack named on the command line. Any other check, and
+   * every waiver and skip, trusts `judging.trustFiles`, which a base policy alone fills.
+   */
+  readonly trustFiles?: ReadonlyMap<string, string | null>;
+}
 
 export interface EvaluateGatesOptions {
   readonly cwd: string;
@@ -37,14 +46,15 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
   const cwd = resolve(options.cwd);
   const env = options.env ?? process.env;
   const loadedPacks = new Map<string, CheckPackV1>();
-  const checkDefs = new Map<string, { pack: string; def: CheckDefinition }>();
+  const checkDefs = new Map<string, RegisteredCheck>();
 
-  const registerPack = (pack: CheckPackV1): CheckPackV1 => {
+  const registerPack = (pack: CheckPackV1, trustFiles?: RegisteredCheck["trustFiles"]): void => {
     loadedPacks.set(pack.pack, pack);
     for (const def of pack.checks) {
-      checkDefs.set(def.id, { pack: pack.pack, def });
+      const keys = "jwks_path" in def ? def.jwks_path : undefined;
+      const held = keys !== undefined ? trustFiles?.get(keys) : undefined;
+      checkDefs.set(def.id, { pack: pack.pack, def, ...(keys !== undefined && held !== undefined ? { trustFiles: new Map([[keys, held]]) } : {}) });
     }
-    return pack;
   };
 
   const judging =
@@ -59,12 +69,12 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
       : undefined;
   const policy = judging?.policy;
   const policySha = policy !== undefined ? await policySha256(policy) : undefined;
-  for (const pack of judging?.packs ?? []) registerPack(pack);
 
-  const explicitPacks: Array<CheckPackV1> = [];
-  for (const packRef of options.packs ?? []) {
-    explicitPacks.push(registerPack(loadCheckPack(packRef, cwd)));
-  }
+  const named = loadNamedPacks(options.packs ?? [], { cwd, env, ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}) });
+  // The last definition of a check wins, so a pack only the change holds goes first and replaces nothing.
+  for (const pack of [...named.adopted, ...(judging?.packs ?? [])]) registerPack(pack);
+  for (const pack of named.pinned) registerPack(pack, named.trustFiles);
+  const explicitPacks = [...named.pinned, ...named.adopted];
 
   if (policy === undefined && explicitPacks.length === 0) {
     throw new GatesError(
@@ -82,8 +92,8 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
     env,
   });
 
-  if (policy !== undefined && gitCtx.diffFailed) {
-    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}; path rules would match nothing`);
+  if (policy !== undefined && gitCtx.diffError !== undefined) {
+    throw new GatesError("policy_base_unresolved", `Cannot list the files changed since ${options.baseRef}, and path rules would match nothing: ${gitCtx.diffError}`);
   }
 
   const requiredMap = new Map<string, ResolvedCheckRequirement>();
@@ -113,6 +123,11 @@ export async function resolvePlan(options: EvaluateGatesOptions) {
       : undefined;
   const plan = [...requiredMap.values()]
     .filter((req) => filterSet === undefined || filterSet.has(req.check_id))
+    // The pack reported is the one whose definition runs.
+    .map((req) => {
+      const own = req.pack === MONOTONE_PACK || req.mandate !== undefined || req.receipt !== undefined;
+      return own ? req : { ...req, pack: checkDefs.get(req.check_id)?.pack ?? req.pack };
+    })
     .sort((a, b) => a.check_id.localeCompare(b.check_id));
 
   return { cwd, env, judging, policy, policySha, checkDefs, gitCtx, deltas, plan };

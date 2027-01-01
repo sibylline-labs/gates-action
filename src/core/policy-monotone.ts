@@ -39,15 +39,19 @@ type Emit = (field: string, order: Order, detail: string) => void;
 const same = (a: unknown, b: unknown): boolean => canonicalJson(a ?? null) === canonicalJson(b ?? null);
 const minus = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): ReadonlyArray<string> => a.filter((x) => !b.includes(x));
 
+const jwksPaths = (holders: ReadonlyArray<unknown>): ReadonlyArray<string> =>
+  holders.flatMap((h) => (h as { readonly jwks_path?: string } | undefined)?.jwks_path ?? []);
+
+/** The signing-key files the checks of these packs name. */
+export const packTrustPaths = (packs: ReadonlyArray<CheckPackV1>): ReadonlyArray<string> => [
+  ...new Set(jwksPaths(packs.flatMap((pack) => pack.checks))),
+];
+
 /** The signing-key files a side trusts, through its receipt defaults, rules, and pack checks. */
 export function trustAnchorPaths(policy: GatesPolicyV2, packs: ReadonlyArray<CheckPackV1>): ReadonlyArray<string> {
-  const holders: ReadonlyArray<unknown> = [
-    policy.receipts,
-    ...policy.rules.flatMap((rule) => rule.require),
-    ...packs.flatMap((pack) => pack.checks),
-  ];
-  const paths = [...holders.map((h) => (h as { readonly jwks_path?: string } | undefined)?.jwks_path), policy.attestation_trust];
-  return [...new Set(paths.filter((p): p is string => p !== undefined))];
+  const named = jwksPaths([policy.receipts, ...policy.rules.flatMap((rule) => rule.require)]);
+  const trust = policy.attestation_trust !== undefined ? [policy.attestation_trust] : [];
+  return [...new Set([...named, ...packTrustPaths(packs), ...trust])];
 }
 
 export function governedPaths(policy: GatesPolicyV2, packs: ReadonlyArray<CheckPackV1>): ReadonlyArray<string> {

@@ -120,8 +120,8 @@ export interface GitContext {
   readonly subjectSha: string;
   readonly branch?: string;
   readonly changedFiles: ReadonlyArray<string>;
-  /** The base diff could not be computed, so `changedFiles` is empty for want of an answer. */
-  readonly diffFailed: boolean;
+  /** Why the base diff could not be computed. `changedFiles` is then empty for want of an answer. */
+  readonly diffError?: string;
   readonly actor: string;
 }
 
@@ -138,6 +138,17 @@ function walkWorkspaceFiles(root: string, dir = root, acc: Array<string> = []): 
   return acc;
 }
 
+export type MergeBase = { readonly ok: true; readonly sha: string } | { readonly ok: false; readonly error: string };
+
+/** The one commit a change is compared with. A history with several has no single answer, and git would pick one by date. */
+export function findMergeBase(base: string, head: string, label: string, options: Required<Pick<CommandOptions, "cwd" | "env">>): MergeBase {
+  const res = runCommand(["git", "merge-base", "--all", "--end-of-options", base, head], { cwd: options.cwd, env: options.env, timeoutMs: 15_000, raw: true });
+  const [sha, ...others] = res.status === 0 ? res.stdout.split("\n").filter(Boolean) : [];
+  if (sha === undefined) return { ok: false, error: `No merge-base with ${label}; fetch full history (fetch-depth: 0) and pass a base ref that exists` };
+  if (others.length > 0) return { ok: false, error: `${others.length + 1} merge-bases with ${label}, so the change has no single starting point. Merge ${label} into the change` };
+  return { ok: true, sha };
+}
+
 export async function resolveGitContext(options: {
   readonly cwd: string;
   readonly baseRef?: string;
@@ -152,7 +163,7 @@ export async function resolveGitContext(options: {
   let branch: string | undefined;
   let changedFiles: Array<string>;
   let subjectSha: string;
-  let diffFailed = false;
+  let diffError: string | undefined;
   let actor = options.actorOverride ?? options.env.GITHUB_ACTOR ?? "";
 
   if (isGitRepo) {
@@ -172,17 +183,16 @@ export async function resolveGitContext(options: {
     } else if (options.baseRef !== undefined && options.baseRef.length > 0) {
       const target = options.headRef ?? "HEAD";
       // `--no-renames` lists a moved file under its old path too, and `-z` keeps non-ASCII paths unquoted.
-      const diff = runCommand(["git", "diff", "--name-only", "--no-renames", "-z", `${options.baseRef}...${target}`], {
-        cwd: options.cwd,
-        env: options.env,
-        timeoutMs: 15_000,
-        raw: true,
-      });
-      diffFailed = diff.status !== 0;
-      changedFiles = !diffFailed ? diff.stdout.split("\0").filter(Boolean) : [];
+      const fork = findMergeBase(options.baseRef, target, options.baseRef, options);
+      const diff = fork.ok
+        ? runCommand(["git", "diff", "--name-only", "--no-renames", "-z", fork.sha, target, "--"], { cwd: options.cwd, env: options.env, timeoutMs: 15_000, raw: true })
+        : undefined;
+      if (!fork.ok) diffError = fork.error;
+      else if (diff?.status !== 0) diffError = "git diff failed";
+      changedFiles = diff?.status === 0 ? diff.stdout.split("\0").filter(Boolean) : [];
     } else {
-      const ls = runCommand(["git", "ls-files"], { cwd: options.cwd, env: options.env, timeoutMs: 15_000 });
-      changedFiles = ls.status === 0 ? ls.stdout.split("\n").filter(Boolean) : [];
+      const ls = runCommand(["git", "ls-files", "-z"], { cwd: options.cwd, env: options.env, timeoutMs: 15_000, raw: true });
+      changedFiles = ls.status === 0 ? ls.stdout.split("\0").filter(Boolean) : [];
     }
   } else {
     changedFiles = options.explicitFiles !== undefined ? [...options.explicitFiles] : walkWorkspaceFiles(options.cwd).sort();
@@ -195,7 +205,7 @@ export async function resolveGitContext(options: {
     subjectSha,
     ...(branch !== undefined ? { branch } : {}),
     changedFiles: [...new Set(changedFiles)].sort(),
-    diffFailed,
+    ...(diffError !== undefined ? { diffError } : {}),
     actor,
   };
 }

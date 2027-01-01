@@ -91,4 +91,53 @@ describe("packs/launch-readiness/zero-internal-leak", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // admits: algorithmic: a private key is a block that spans lines, so the matcher must join lines without taking a marker alone for a key.
+  test("reports a private key block in any layout, and never a marker on its own", () => {
+    const begin = (kind = "") => ["-----BEGIN ", kind, "PRIVATE KEY-----"].join("");
+    const end = (kind = "") => ["-----END ", kind, "PRIVATE KEY-----"].join("");
+    const body = ["MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg0a1b2c3d4e5f6A7B", "q9Zx8Cv7Bn6Mq9Zx8Cv7Bn6M"];
+    const keys: Readonly<Record<string, string>> = {
+      lines: [begin(), ...body, end()].join("\n"),
+      crlf: [begin("RSA "), ...body, end("RSA ")].join("\r\n"),
+      yaml: ["key: |", `  ${begin("EC ")}`, ...body.map((l) => `  ${l}`), `  ${end("EC ")}`].join("\n"),
+      escaped: JSON.stringify({ key: [begin(), ...body, end()].join("\n") }),
+      slashes: JSON.stringify([begin(), `MC4CAQAw/${body[0]}`, end()].join("\n")).replaceAll("/", "\\/"),
+      joined: [`const k = "${begin()}\\n" +`, ...body.map((l) => `  "${l}\\n" +`), `  "${end()}";`].join("\n"),
+      encrypted: [begin("RSA "), "Proc-Type: 4,ENCRYPTED", ["DEK-Info: AES", "-128-CBC,00112233445566778899AABBCCDDEEFF"].join(""), "", ...body, end("RSA ")].join("\n"),
+      comment: [begin(), ...body, end()].map((l) => `// ${l}`).join("\n"),
+      continued: [`const char *k = "${begin()}\\n\\`, ...body.map((l) => `${l}\\n\\`), `${end()}";`].join("\n"),
+      bytes: [`k = (b"${begin()}\\n"`, ...body.map((l) => `     b"${l}\\n"`), `     b"${end()}")`].join("\n"),
+      echoed: [begin(), ...body, end()].map((l) => `echo "${l}" >> key.pem`).join("\n"),
+      html: [begin(), ...body, end()].join("<br>"),
+      narrow: [begin(), ...body.join("").match(/.{1,32}/g)!, end()].join("\n"),
+      afterMarker: [`const HEADER = "${begin()}";`, begin(), ...body, end()].join("\n"),
+    };
+    const between = `import { x } from "packages/server/src/modules/auth/providers/remote";\nconst digest = "${"0a1b2c3d".repeat(8)}";`;
+    const mentions: Readonly<Record<string, string>> = {
+      header: `if (pem.includes("${begin("RSA ")}")) return;`,
+      stripped: `pem.replace("${begin()}", "").replace("${end()}", "")`,
+      constants: `const A = "${begin()}";\n${between}\nconst B = "${end()}";`,
+      docs: [begin(), "...", end()].join("\n"),
+    };
+    const scan = (text: string) => {
+      const dir = initTempGitRepo();
+      try {
+        writeFileSync(join(dir, "a.txt"), `first line\n${text}\n`);
+        spawnSync("git", ["add", "a.txt"], { cwd: dir });
+        const ctx = { cwd: dir, subjectSha: "0".repeat(40), actor: "test", changedFiles: [], env: process.env };
+        return runZeroInternalLeakCheck({}, ctx).evidence;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const findings = (texts: Readonly<Record<string, string>>) =>
+      Object.entries(texts).map(([name, text]) => `${name}: ${(scan(text).diagnostics ?? []).map((d) => d.line).join()}`);
+    expect(findings(keys)).toEqual([
+      "lines: 2", "crlf: 2", "yaml: 3", "escaped: 2", "slashes: 2", "joined: 2", "encrypted: 2", "comment: 2",
+      "continued: 2", "bytes: 2", "echoed: 2", "html: 2", "narrow: 2", "afterMarker: 3",
+    ]);
+    expect(findings(mentions)).toEqual(Object.keys(mentions).map((name) => `${name}: `));
+    expect(JSON.stringify(scan(begin() + body.join("\n") + end()))).not.toContain(body[0]!.slice(0, 20));
+  });
 });

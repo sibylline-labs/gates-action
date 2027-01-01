@@ -9,7 +9,10 @@ import { parseDocument } from "yaml";
 
 const MAX_WORKFLOW_BYTES = 1_048_576;
 const WORKFLOW_FILE_RE = /\.ya?ml$/;
-const SECRET_REF_RE = /\$\{\{[^}]*\bsecrets\.([A-Za-z0-9_]+)/g;
+/** The inside of `${{ … }}`. A quoted string may hold `}}`. */
+const EXPRESSION_RE = /\$\{\{((?:'[^']*'|[^'}]+|\}(?!\}))*)/g;
+/** A string, or a name with its first `.key` or `['key']`. Groups: the dot of a property, the name, the key in each form. */
+const REFERENCE_RE = /'[^']*'|"[^"]*"|(\.\s*)?([A-Za-z_][\w-]*)(?:\s*(?:\.\s*([\w-]+)|\[\s*(?:'([^']*)'|"([^"]*)")\s*\]))?/g;
 const DEPLOY_RE =
   /\b(?:deploy|release|publish|ship|wrangler|kubectl\s+apply|terraform\s+apply|docker\s+push|npm\s+publish|gh\s+release)\b/i;
 const ANCESTRY_RE = /\bmerge-base\s+--is-ancestor\b/;
@@ -77,13 +80,24 @@ function pushesArbitraryBranches(on: unknown): boolean {
   return !("tags" in f || "tags-ignore" in f);
 }
 
-function secretRefs(value: unknown): number {
-  const text = JSON.stringify(value) ?? "";
-  let n = 0;
-  for (const m of text.matchAll(SECRET_REF_RE)) {
-    if (m[1] !== "GITHUB_TOKEN") n++;
+/** Whether an expression reads the `secrets` context other than for the job's own token. Names ignore case, as GitHub's do. */
+function readsSecrets(text: string): boolean {
+  for (const [, expression] of text.matchAll(EXPRESSION_RE)) {
+    for (const [, property, name, dotted, single, double] of expression!.matchAll(REFERENCE_RE)) {
+      if (property !== undefined || name?.toLowerCase() !== "secrets") continue;
+      if ((dotted ?? single ?? double)?.toUpperCase() !== "GITHUB_TOKEN") return true;
+    }
   }
-  return n;
+  return false;
+}
+
+function anyReadsSecrets(value: unknown): boolean {
+  let found = false;
+  JSON.stringify(value, (key, leaf: unknown) => {
+    found ||= readsSecrets(key) || (typeof leaf === "string" && readsSecrets(leaf));
+    return leaf;
+  });
+  return found;
 }
 
 function jobFacts(id: string, job: unknown): JobFacts {
@@ -98,7 +112,7 @@ function jobFacts(id: string, job: unknown): JobFacts {
     id,
     hasEnvironment,
     deploys: DEPLOY_RE.test(text),
-    readsSecrets: inheritsSecrets || secretRefs(job) > 0,
+    readsSecrets: inheritsSecrets || anyReadsSecrets(job),
   };
 }
 
@@ -119,7 +133,7 @@ export function scanWorkflowSource(file: string, source: string): WorkflowScan {
       unguardedBranchTrigger:
         pushesArbitraryBranches(on) || names.includes("pull_request") || names.includes("pull_request_target"),
       hasAncestryCheck: ANCESTRY_RE.test(JSON.stringify(jobMap) ?? ""),
-      workflowReadsSecrets: secretRefs(rest) > 0,
+      workflowReadsSecrets: anyReadsSecrets(rest),
       jobs: Object.entries(jobMap).map(([id, job]) => jobFacts(id, job)),
     },
   };

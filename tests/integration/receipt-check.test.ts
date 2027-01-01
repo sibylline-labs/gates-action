@@ -39,7 +39,7 @@ async function signMandateStamp(scope: string): Promise<{ stamp: Record<string, 
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
   const pub = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as Record<string, string>;
   const kid = "stamp-key-1";
-  const header = base64UrlEncode(utf8Encode(JSON.stringify({ alg: "ES256", typ: "JWT", kid })));
+  const header = base64UrlEncode(utf8Encode(JSON.stringify({ alg: "ES256", typ: "mandate-use+jws", kid })));
   const payloadObj = {
     iss: "https://mandate.example",
     org_id: "org_01J00000000000000000000001",

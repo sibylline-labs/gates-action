@@ -176,7 +176,7 @@ gates eval --policy gates.yaml --base origin/main --sign-key ephemeral \
 
 ## Hosted Gates v1 Compatibility (`eris gate ci`)
 
-Existing v1 workflows continue working with zero changes. When `token` is provided without `pack` or `policy`, the action installs [eris](https://github.com/sibylline-labs/eris) (verifying `SHA256SUMS`) and executes `eris gate ci`:
+Existing v1 workflows keep working; in a private repository, add the `pull-requests: read` permission shown below. When `token` is provided without `pack` or `policy`, the action installs [eris](https://github.com/sibylline-labs/eris) (verifying `SHA256SUMS`) and executes `eris gate ci`:
 
 ```yaml
 name: gates
@@ -187,6 +187,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   gates:
@@ -199,6 +200,8 @@ jobs:
         with:
           token: ${{ secrets.GATES_TOKEN }}
 ```
+
+`eris gate ci` lists the open pull requests with the job's own token, which needs `pull-requests: read` in a private repository.
 
 ## Inputs & Outputs
 
@@ -219,7 +222,7 @@ jobs:
 | `waiver-proof` | no | `""` | Optional path to a Mandate that waives one failed check on this pull request. Needs `base-ref` and a base policy with `receipts.jwks_path`. |
 | `receipts` | no | `""` | Optional path to a local JSON file or directory of stored gate receipts. |
 | `issue` | no | `""` | Optional issue key for receipt checks (defaults to PR branch/title or git branch). |
-| `base-ref` | no | `""` | Optional git base ref. Its policy judges the change, [widening that policy fails](docs/ARCHITECTURE.md#policy-changes-are-monotone), and path rules match the diff from it. Needs `fetch-depth: 0`. |
+| `base-ref` | no | `""` | Optional git base ref. Its policy and packs judge the change, [widening that policy fails](docs/ARCHITECTURE.md#policy-changes-are-monotone), and path rules match the diff from it. Needs `fetch-depth: 0`. |
 | `labels` | no | `""` | Comma-separated PR labels for policy matching. |
 | `surface` | no | `""` | Comma-separated surface tags for policy matching. |
 | `check` | no | `""` | Comma-separated check IDs to run. |

@@ -145,7 +145,7 @@ export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
         const run = addressedRun(addressed, env);
         result = runShellCheck(run.check, { ...runCtx, env: run.env });
       } else {
-        result = await executeCheckDefinition(entry.def, cfg, runCtx);
+        result = await executeCheckDefinition(entry.def, cfg, entry.trustFiles !== undefined ? { ...runCtx, trustFiles: entry.trustFiles } : runCtx);
       }
       const missed = outcome !== undefined && !isAttestedSkip(outcome) ? outcome : undefined;
       if (missed !== undefined) {
