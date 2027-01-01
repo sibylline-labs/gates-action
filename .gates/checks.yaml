@@ -1,0 +1,147 @@
+schema: check-pack@1
+pack: ci@1
+description: Input-addressed CI checks delegating to scripts/ci.ts for Attested CI dogfooding.
+checks:
+  - id: ci/typecheck
+    kind: shell
+    description: Strict TypeScript type checking (tsc --noEmit)
+    command: ["bun", "scripts/ci.ts", "--only", "typecheck"]
+    timeout_ms: 120000
+    inputs:
+      paths:
+        - "src/**"
+        - "bin/**"
+        - "tests/**"
+        - "scripts/**"
+        - "tsconfig.json"
+        - "package.json"
+        - "bun.lock"
+        - "bunfig.toml"
+        - ".bun-version"
+      env_profile:
+        runtime: [bun, node]
+
+  - id: ci/ast-grep
+    kind: shell
+    description: ast-grep plane, exec-ban, brand, and lookbehind rules plus rule tests
+    command: ["bun", "scripts/ci.ts", "--only", "ast-grep"]
+    timeout_ms: 120000
+    inputs:
+      paths:
+        - "src/**"
+        - "bin/**"
+        - "tests/**"
+        - "rules/**"
+        - "rule-tests/**"
+        - "sgconfig.yml"
+        - "package.json"
+        - "bun.lock"
+        - ".bun-version"
+      env_profile:
+        runtime: [bun, ast-grep]
+
+  - id: ci/shellcheck
+    kind: shell
+    description: shellcheck warning-level check over scripts/*.sh
+    command: ["bun", "scripts/ci.ts", "--only", "shellcheck"]
+    timeout_ms: 60000
+    inputs:
+      paths:
+        - "scripts/*.sh"
+        - "package.json"
+        - "bun.lock"
+        - ".bun-version"
+      env_profile:
+        # shellcheck --version prints the version on line 2, while addressCheck reads line 1 only.
+        runtime: [bun]
+
+  - id: ci/pragma
+    kind: shell
+    description: Strict pragma architecture lint
+    command: ["bun", "scripts/ci.ts", "--only", "pragma"]
+    timeout_ms: 120000
+    inputs:
+      paths:
+        - "pragma.ts"
+        - "src/**"
+        - "bin/**"
+        - "package.json"
+        - "bun.lock"
+        - ".bun-version"
+      env_profile:
+        runtime: [bun]
+
+  - id: ci/hygiene
+    kind: shell
+    description: 300-LOC ceiling, layout, ERRORS.md parity, action.yml safety, and dist/gates.mjs freshness
+    command: ["bun", "scripts/ci.ts", "--only", "hygiene"]
+    timeout_ms: 120000
+    inputs:
+      paths:
+        - "src/**"
+        - "bin/**"
+        - "dist/gates.mjs"
+        - "action.yml"
+        - "docs/**"
+        - "scripts/check-hygiene.ts"
+        - "README.md"
+        - "CONTRIBUTING.md"
+        - "SECURITY.md"
+        - "LICENSE"
+        - "NOTICE"
+        - "CLAUDE.md"
+        - "AGENTS.md"
+        - "package.json"
+        - "bun.lock"
+        - ".bun-version"
+      env_profile:
+        runtime: [bun]
+
+  - id: ci/test-node
+    kind: shell
+    description: Node >= 20 smoke test over bundled dist/gates.mjs
+    command: ["bun", "scripts/ci.ts", "--only", "test-node"]
+    timeout_ms: 120000
+    inputs:
+      paths:
+        - "dist/gates.mjs"
+        - "tests/node-smoke.test.mjs"
+        - "bin/**"
+        - "README.md"
+        - "docs/**"
+        - "package.json"
+        - ".bun-version"
+      env_profile:
+        runtime: [bun, node]
+
+  - id: ci/test-bun
+    kind: shell
+    description: Bun unit, pack, and integration test suite
+    command: ["bun", "scripts/ci.ts", "--only", "test-bun"]
+    timeout_ms: 300000
+    inputs:
+      paths:
+        - "src/**"
+        - "bin/**"
+        - "tests/**"
+        - "scripts/**"
+        - "dist/gates.mjs"
+        - "action.yml"
+        - "rules/**"
+        - "rule-tests/**"
+        - "sgconfig.yml"
+        - "docs/**"
+        - "README.md"
+        - "CONTRIBUTING.md"
+        - "SECURITY.md"
+        - "LICENSE"
+        - "NOTICE"
+        - "CLAUDE.md"
+        - "AGENTS.md"
+        - "package.json"
+        - "bun.lock"
+        - "bunfig.toml"
+        - "tsconfig.json"
+        - ".bun-version"
+      env_profile:
+        runtime: [bun, node]

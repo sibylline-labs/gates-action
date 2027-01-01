@@ -1,0 +1,45 @@
+schema: gates-policy@2
+attestation_trust: .gates/trust.json
+packs:
+  - .gates/checks.yaml
+rules:
+  - id: ci-attested-checks
+    when:
+      always: true
+    require:
+      - pack: ci@1
+        accept_attestation:
+          min_tier: tier-b
+          sample_rerun_rate: 0.05
+
+  - id: tier-1-surfaces-no-skip
+    when:
+      surface: [auth, secrets, migrations, signing, billing]
+    require:
+      - pack: ci@1
+        accept_attestation:
+          no_skip: true
+
+  - id: tier-1-paths-no-skip
+    when:
+      paths:
+        - "src/core/attestation-*.ts"
+        - "src/core/mandate-*.ts"
+        - "src/core/oidc-verify.ts"
+        - "src/core/policy-*.ts"
+        - "src/runner/github-oidc.ts"
+        - "src/runner/pinned-mandate.ts"
+        - "src/runner/waiver-proof.ts"
+        - "src/runner/trust-file.ts"
+        - "action.yml"
+        - "scripts/run-v2.sh"
+        - "scripts/install-eris.sh"
+        - "scripts/resolve-mode.sh"
+        - "scripts/fetch-attested-records.mjs"
+        - "gates.yaml"
+        - ".gates/**"
+        - ".github/workflows/**"
+    require:
+      - pack: ci@1
+        accept_attestation:
+          no_skip: true
