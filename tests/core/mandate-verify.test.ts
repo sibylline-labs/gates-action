@@ -205,6 +205,18 @@ describe("core/mandate-verify", () => {
     expect(got).toContain("raw_p1363_default_refused: invalid_signature");
   });
 
+  // admits: boundary-io: the root key is outside the signature, so only this check stops a limit hidden in a declared member.
+  test("refuses a root key whose declared members hold anything else", async () => {
+    const { proof, options } = strictVectors.cases.find((c) => c.id === "declared_link_keys")!;
+    const codeFor = async (extra: Record<string, unknown>): Promise<string> => {
+      const root = { ...proof!.root, public_key_jwk: { ...proof!.root.public_key_jwk, ...extra } };
+      const res = await verifyMandateOfflineProof({ ...proof, root }, options as VerifyMandateProofOptions);
+      return res.ok ? "ok" : res.code;
+    };
+    expect(await codeFor({ kid: "k1", alg: "ES256", use: "sig" })).toBe("ok");
+    for (const extra of [{ kid: { limit: 1 } }, { alg: "RS256" }, { use: "enc" }]) expect(await codeFor(extra)).toBe("invalid_structure");
+  });
+
   // admits: boundary-io: correctly signed stamps from another implementation; only the token type or an undeclared key tells the refused ones apart.
   test("agrees with the published strict stamp vectors", async () => {
     const cases = strictVectors.cases.filter((c) => c.kind === "stamp");

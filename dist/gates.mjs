@@ -7664,6 +7664,12 @@ var isRecord3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var hasOnlyKeys = (value, allowed) => Object.keys(value).every((key) => allowed.has(key));
 var isNonNegInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 var isOptionalString = (v) => v === undefined || typeof v === "string";
+function isClosedPublicJwk(jwk) {
+  const { kid, alg, use } = jwk;
+  if (!hasOnlyKeys(jwk, PUBLIC_JWK_KEYS) || alg !== undefined && alg !== "ES256" || use !== undefined && use !== "sig")
+    return false;
+  return kid === undefined || typeof kid === "string" && kid.length > 0 && kid.length <= 128;
+}
 function readProofParts(proof) {
   const { root, links } = proof;
   if (!hasOnlyKeys(proof, PROOF_KEYS) || !isRecord3(root) || !hasOnlyKeys(root, ROOT_KEYS) || !Array.isArray(links))
@@ -7671,7 +7677,7 @@ function readProofParts(proof) {
   const { request, webauthn, public_key_jwk: publicKeyJwk } = root;
   if (!isRecord3(request) || !isRecord3(webauthn))
     return null;
-  if (isRecord3(publicKeyJwk) && normalizeP256PublicJwk(publicKeyJwk) !== null && !hasOnlyKeys(publicKeyJwk, PUBLIC_JWK_KEYS))
+  if (isRecord3(publicKeyJwk) && normalizeP256PublicJwk(publicKeyJwk) !== null && !isClosedPublicJwk(publicKeyJwk))
     return null;
   return { request, webauthn, publicKeyJwk, links };
 }
@@ -7686,13 +7692,13 @@ function readRootAssertion(raw) {
 var isMember = (v) => isRecord3(v) && hasOnlyKeys(v, MEMBER_KEYS) && v._tag === "member" && typeof v.member_id === "string";
 var isSession = (v) => isRecord3(v) && hasOnlyKeys(v, SESSION_KEYS) && v._tag === "session" && typeof v.session_id === "string";
 function readHolderKey(cnf) {
-  if (!isRecord3(cnf) || !hasOnlyKeys(cnf, CNF_KEYS) || !isRecord3(cnf.jwk) || !hasOnlyKeys(cnf.jwk, PUBLIC_JWK_KEYS))
+  if (!isRecord3(cnf) || !hasOnlyKeys(cnf, CNF_KEYS) || !isRecord3(cnf.jwk) || !isClosedPublicJwk(cnf.jwk))
     return null;
   return normalizeP256PublicJwk(cnf.jwk);
 }
 function readTerms(raw) {
   const { iat, exp, max_depth, max_uses, scopes } = raw;
-  if (!isNonNegInt(iat) || !isNonNegInt(exp) || iat > exp || !isNonNegInt(max_depth) || !isNonNegInt(max_uses))
+  if (!isNonNegInt(iat) || !isNonNegInt(exp) || iat > exp || !isNonNegInt(max_depth) || !isNonNegInt(max_uses) || max_uses === 0)
     return null;
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => parseMandateScope(s) === null))
     return null;

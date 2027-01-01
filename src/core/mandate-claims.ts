@@ -31,6 +31,13 @@ const isNonNegInt = (v: unknown): v is number =>
 
 const isOptionalString = (v: unknown): v is string | undefined => v === undefined || typeof v === "string";
 
+/** Whether a proof's key holds only what the spec declares. A member of the wrong type could hide a limit too. */
+function isClosedPublicJwk(jwk: Readonly<Record<string, unknown>>): boolean {
+  const { kid, alg, use } = jwk;
+  if (!hasOnlyKeys(jwk, PUBLIC_JWK_KEYS) || (alg !== undefined && alg !== "ES256") || (use !== undefined && use !== "sig")) return false;
+  return kid === undefined || (typeof kid === "string" && kid.length > 0 && kid.length <= 128);
+}
+
 /** What a root request or a link grants its holder. */
 export interface MandateTerms {
   readonly iat: number;
@@ -62,7 +69,7 @@ export function readProofParts(proof: Readonly<Record<string, unknown>>): ProofP
   if (!hasOnlyKeys(proof, PROOF_KEYS) || !isRecord(root) || !hasOnlyKeys(root, ROOT_KEYS) || !Array.isArray(links)) return null;
   const { request, webauthn, public_key_jwk: publicKeyJwk } = root;
   if (!isRecord(request) || !isRecord(webauthn)) return null;
-  if (isRecord(publicKeyJwk) && normalizeP256PublicJwk(publicKeyJwk) !== null && !hasOnlyKeys(publicKeyJwk, PUBLIC_JWK_KEYS)) return null;
+  if (isRecord(publicKeyJwk) && normalizeP256PublicJwk(publicKeyJwk) !== null && !isClosedPublicJwk(publicKeyJwk)) return null;
   return { request, webauthn, publicKeyJwk, links };
 }
 
@@ -80,13 +87,13 @@ const isSession = (v: unknown): boolean =>
   isRecord(v) && hasOnlyKeys(v, SESSION_KEYS) && v._tag === "session" && typeof v.session_id === "string";
 
 function readHolderKey(cnf: unknown): P256PublicJwk | null {
-  if (!isRecord(cnf) || !hasOnlyKeys(cnf, CNF_KEYS) || !isRecord(cnf.jwk) || !hasOnlyKeys(cnf.jwk, PUBLIC_JWK_KEYS)) return null;
+  if (!isRecord(cnf) || !hasOnlyKeys(cnf, CNF_KEYS) || !isRecord(cnf.jwk) || !isClosedPublicJwk(cnf.jwk)) return null;
   return normalizeP256PublicJwk(cnf.jwk);
 }
 
 function readTerms(raw: Readonly<Record<string, unknown>>): MandateTerms | null {
   const { iat, exp, max_depth, max_uses, scopes } = raw;
-  if (!isNonNegInt(iat) || !isNonNegInt(exp) || iat > exp || !isNonNegInt(max_depth) || !isNonNegInt(max_uses)) return null;
+  if (!isNonNegInt(iat) || !isNonNegInt(exp) || iat > exp || !isNonNegInt(max_depth) || !isNonNegInt(max_uses) || max_uses === 0) return null;
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => parseMandateScope(s) === null)) return null;
   const holderKey = raw.cnf === undefined ? null : readHolderKey(raw.cnf);
   if (raw.cnf !== undefined && holderKey === null) return null;
