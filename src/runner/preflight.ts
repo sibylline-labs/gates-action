@@ -41,6 +41,8 @@ export interface Miss {
 
 export interface Preflight {
   readonly outcomes: ReadonlyMap<string, AttestedSkip | Miss>;
+  /** The address of each check a signed record could stand in for. */
+  readonly addresses: ReadonlyMap<string, CheckAddress>;
   readonly warnings: ReadonlyArray<string>;
 }
 
@@ -212,7 +214,8 @@ export async function preflightChecks(resolved: Resolved, options: PreflightOpti
     const missed = await address(req);
     if (missed !== undefined) outcomes.set(req.check_id, missed);
   }
-  if (typeof trust === "string") return { outcomes, warnings: loaded.warnings };
+  const addresses = new Map(addressed.map((one) => [one.req.check_id, one.address] as const));
+  if (typeof trust === "string") return { outcomes, addresses, warnings: loaded.warnings };
 
   const cache =
     options.hosted === undefined
@@ -235,5 +238,5 @@ export async function preflightChecks(resolved: Resolved, options: PreflightOpti
     const candidates = { resolved, req, check, accept, pinned: cache?.trust ?? trust, address, records: loaded.records, repository };
     outcomes.set(req.check_id, await judge(hosted === undefined ? candidates : { ...candidates, hosted }, tier1));
   }
-  return { outcomes, warnings: [...loaded.warnings, ...(cache?.warnings ?? [])] };
+  return { outcomes, addresses, warnings: [...loaded.warnings, ...(cache?.warnings ?? [])] };
 }

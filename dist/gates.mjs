@@ -24096,8 +24096,9 @@ async function preflightChecks(resolved, options) {
     if (missed !== undefined)
       outcomes.set(req.check_id, missed);
   }
+  const addresses = new Map(addressed.map((one) => [one.req.check_id, one.address]));
   if (typeof trust === "string")
-    return { outcomes, warnings: loaded.warnings };
+    return { outcomes, addresses, warnings: loaded.warnings };
   const cache = options.hosted === undefined ? undefined : await consultHostedCache(options.hosted, trust, addressed.map(({ req, accept, address }) => ({
     check_id: req.check_id,
     pack: req.pack,
@@ -24112,7 +24113,7 @@ async function preflightChecks(resolved, options) {
     const candidates = { resolved, req, check, accept, pinned: cache?.trust ?? trust, address, records: loaded.records, repository };
     outcomes.set(req.check_id, await judge(hosted === undefined ? candidates : { ...candidates, hosted }, tier1));
   }
-  return { outcomes, warnings: [...loaded.warnings, ...cache?.warnings ?? []] };
+  return { outcomes, addresses, warnings: [...loaded.warnings, ...cache?.warnings ?? []] };
 }
 
 // src/runner/resolve-plan.ts
@@ -25338,10 +25339,15 @@ async function planGates(options) {
   if (options.hosted !== undefined)
     assertHostedUrl(options.hosted);
   const resolved = await resolvePlan(options);
-  const { outcomes, warnings } = await preflightChecks(resolved, options);
+  const { outcomes, addresses, warnings } = await preflightChecks(resolved, options);
   const checks = resolved.plan.map((req) => {
     const outcome = outcomes.get(req.check_id);
-    const base = { check_id: req.check_id, pack: req.pack };
+    const address = addresses.get(req.check_id);
+    const base = {
+      check_id: req.check_id,
+      pack: req.pack,
+      ...address !== undefined ? { inputs_sha: address.inputs_sha, env_digest: address.env_digest } : {}
+    };
     if (isAttestedSkip(outcome))
       return { ...base, decision: "skip", reason: "attested", sampled: false, detail: describeSkip(outcome) };
     const { reason, detail, changed_paths } = outcome;
