@@ -1,0 +1,9 @@
+[install]
+# SUPPLY-CHAIN HARDENING. DO NOT WEAKEN.
+# bun does not enforce `minimum-release-age` from `.npmrc`, so the same 7 days are set here, in seconds.
+# Only first-party packages are exempt, by exact name. Never add a third-party name.
+minimumReleaseAge = 604800
+minimumReleaseAgeExcludes = [
+  "@sibylline-labs/hera",
+  "@sibylline-labs/pragma",
+]
