@@ -19,6 +19,8 @@ export interface CompactJwsHeader {
   readonly alg: string;
   readonly typ?: string;
   readonly kid?: string;
+  /** Members this code does not know, kept so a caller can refuse them. */
+  readonly [member: string]: unknown;
 }
 
 export interface ParsedCompactJws {
@@ -49,13 +51,7 @@ function readDerInteger(der: Uint8Array, offset: number): { value: Uint8Array; n
   return { value: trimmed, next: end };
 }
 
-export function derToP1363(sig: Uint8Array, allowRawP1363 = true): Uint8Array<ArrayBuffer> | null {
-  if (allowRawP1363 && sig.length === 64) {
-    if (isAllZero(sig.subarray(0, 32)) || isAllZero(sig.subarray(32, 64))) return null;
-    const copy = new Uint8Array(new ArrayBuffer(64));
-    copy.set(sig);
-    return copy;
-  }
+function parseDerSignature(sig: Uint8Array): Uint8Array<ArrayBuffer> | null {
   if (sig.length < 8 || sig[0] !== 0x30) return null;
   const seqLen = sig[1]!;
   if ((seqLen & 0x80) !== 0 || 2 + seqLen !== sig.length) return null;
@@ -67,6 +63,16 @@ export function derToP1363(sig: Uint8Array, allowRawP1363 = true): Uint8Array<Ar
   out.set(r.value, 32 - r.value.length);
   out.set(s.value, 64 - s.value.length);
   return out;
+}
+
+/** DER is tried first, because a DER signature can also be 64 bytes long. Raw `r || s` counts only with `allowRawP1363`. */
+export function derToP1363(sig: Uint8Array, allowRawP1363 = false): Uint8Array<ArrayBuffer> | null {
+  const parsed = parseDerSignature(sig);
+  if (parsed !== null || !allowRawP1363 || sig.length !== 64) return parsed;
+  if (isAllZero(sig.subarray(0, 32)) || isAllZero(sig.subarray(32, 64))) return null;
+  const copy = new Uint8Array(new ArrayBuffer(64));
+  copy.set(sig);
+  return copy;
 }
 
 export function normalizeP256PublicJwk(raw: unknown): P256PublicJwk | null {
@@ -118,11 +124,7 @@ export function parseCompactJws(raw: unknown, maxLength = MAX_JWS_LENGTH): Parse
   return {
     headerSegment,
     payloadSegment,
-    header: {
-      alg: header.alg,
-      ...(header.typ !== undefined ? { typ: header.typ } : {}),
-      ...(header.kid !== undefined ? { kid: header.kid } : {}),
-    },
+    header: header as CompactJwsHeader,
     payload,
     signature,
   };
@@ -159,7 +161,7 @@ export async function verifyCompactEs256Jws(
 export async function verifyWebAuthnAssertion(
   assertion: { authenticatorData: string; clientDataJSON: string; signature: string; rpId?: string },
   publicKeyJwk: unknown,
-  options: { expectedChallenge: string; expectedRpId?: string; expectedOrigin?: string },
+  options: { expectedChallenge: string; expectedRpId?: string; expectedOrigin?: string; allowRawP1363?: boolean },
 ): Promise<{ ok: true; origin: string } | { ok: false; code: string; detail: string }> {
   if (
     assertion.clientDataJSON.length === 0 ||
@@ -207,7 +209,7 @@ export async function verifyWebAuthnAssertion(
   const key = await importP256VerifyKey(publicKeyJwk);
   if (key === null) return { ok: false, code: "invalid_public_key", detail: "Invalid root P-256 public key" };
   const rawSig = base64UrlDecode(assertion.signature);
-  const sigP1363 = rawSig === null ? null : derToP1363(rawSig, true);
+  const sigP1363 = rawSig === null ? null : derToP1363(rawSig, options.allowRawP1363);
   if (sigP1363 === null) return { ok: false, code: "invalid_signature", detail: "Invalid ECDSA signature encoding" };
   const cdHash = await sha256(cdBytes);
   const signed = new Uint8Array(new ArrayBuffer(authData.length + cdHash.length));

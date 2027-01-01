@@ -11,6 +11,7 @@ import { createSigningKey, mandateSigner, oidcSigner, type AttestationSigner, ty
 import type { GateAttestationV3 } from "../../src/core/attestation-v3";
 import { base64UrlEncode, canonicalJson, sha256, sha256Base64Url, utf8Encode } from "../../src/core/canonical";
 import type { CheckAddress } from "../../src/runner/check-address";
+import { p1363ToDer } from "../fixtures/der";
 
 const segment = (value: unknown): string => base64UrlEncode(utf8Encode(canonicalJson(value)));
 const ES256 = { name: "ECDSA", hash: "SHA-256" } as const;
@@ -116,7 +117,7 @@ export class FakePasskey {
           credentialId: "cred-1",
           authenticatorData: base64UrlEncode(authData),
           clientDataJSON: base64UrlEncode(clientData),
-          signature: base64UrlEncode(signature),
+          signature: base64UrlEncode(p1363ToDer(signature)),
         },
       },
       links: [await es256Jws(middle, { typ: "mandate-link+jws" }, link)],

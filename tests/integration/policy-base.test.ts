@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync 
 import { dirname, join } from "node:path";
 import { base64UrlEncode, canonicalJson, sha256, sha256Base64Url, utf8Encode } from "../../src/core/canonical";
 import { evaluateGates, type EvaluateGatesOptions } from "../../src/runner/evaluate";
+import { p1363ToDer } from "../fixtures/der";
 
 setDefaultTimeout(30_000);
 
@@ -35,8 +36,9 @@ const publicJwk = async (pair: CryptoKeyPair): Promise<Record<string, string>> =
   const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as Record<string, string>;
   return { kty: "EC", crv: "P-256", x: jwk.x!, y: jwk.y! };
 };
-const es256 = async (pair: CryptoKeyPair, bytes: Uint8Array<ArrayBuffer>): Promise<string> =>
-  base64UrlEncode(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, bytes)));
+const sign = async (pair: CryptoKeyPair, bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> =>
+  new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, bytes));
+const es256 = async (pair: CryptoKeyPair, bytes: Uint8Array<ArrayBuffer>): Promise<string> => base64UrlEncode(await sign(pair, bytes));
 
 async function stamp(pair: CryptoKeyPair, scope: string, org = "org_acme", rootId = "root_1"): Promise<Record<string, string>> {
   const ids = { use_id: "use_1", root_id: rootId, scope, chain_digest: "digest" };
@@ -64,7 +66,7 @@ async function offlineProof(pair: CryptoKeyPair, scope: string, grant?: string):
     root: {
       request,
       public_key_jwk: await publicJwk(pair),
-      webauthn: { rpId: "gates.example", authenticatorData: base64UrlEncode(authData), clientDataJSON: base64UrlEncode(clientData), signature: await es256(pair, signed) },
+      webauthn: { rpId: "gates.example", authenticatorData: base64UrlEncode(authData), clientDataJSON: base64UrlEncode(clientData), signature: base64UrlEncode(p1363ToDer(await sign(pair, signed))) },
     },
     links: grant !== undefined ? [`${link}.${await es256(pair, utf8Encode(link))}`] : [],
   };
