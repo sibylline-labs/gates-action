@@ -170,6 +170,7 @@ gates eval --policy gates.yaml --base origin/main --sign-key ephemeral \
 ```
 
 - A lookup needs `gates:read`; storing what `--sign-key` signed needs `gates:attest`.
+- When an audit re-run does not pass although a record says it did, the run tells the server so, signed or not, which also needs `gates:attest`. A refused report only warns. A job without a token, such as one for a fork, reports nothing and keeps the annotation.
 - A cached record is verified here like a file: it skips a check only when the base branch's `accept_attestation` and `attestation_trust` accept it. A Mandate-signed one also needs `mandate.repository` to be the repository being checked.
 - When the cache cannot be read (HTTP 402, 429, 503, a timeout, any other failure) the run warns `attestation_cache_unavailable` and runs the checks. `--require-cache` exits 1 instead.
 - A failed upload warns `attestation_upload_failed` and does not fail the run. The hosted service does not accept records signed with a GitHub OIDC token; sign with a Mandate (`--sign-proof`) to share them.

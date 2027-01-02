@@ -19,12 +19,13 @@ import type { AttestationSigner } from "../core/attestation-sign";
 import type { GateAttestationV3 } from "../core/attestation-v3";
 import { isAttestedSkip } from "../core/attestation-verify";
 import type { CheckDefinition } from "../core/check-pack";
+import type { AuditMismatchReport } from "../core/attestation-hosted";
 import { GatesError } from "../core/errors";
 import { runBuiltinCheck } from "../packs/index";
 import { runAstGrepCheck } from "./ast-grep-check";
 import { attestCheck } from "./attest-check";
 import { addressedRun } from "./check-address";
-import { assertHostedUrl, uploadAttestations, type HostedOptions } from "./hosted-io";
+import { assertHostedUrl, reportAuditMismatches, uploadAttestations, type HostedOptions } from "./hosted-io";
 import { runHttpProbeCheck } from "./http-probe-check";
 import { runMandateVerifyCheck } from "./mandate-check";
 import { MONOTONE_PACK, runMonotoneCheck } from "./monotone-check";
@@ -73,7 +74,7 @@ export interface GatesRunOptions extends EvaluateGatesOptions {
   readonly skipAttested?: string;
   /** Sign each `shell` check that declares `inputs` as it runs. */
   readonly signer?: () => Promise<AttestationSigner>;
-  /** The hosted cache: consulted before checks run, and sent the records this run signs. */
+  /** The hosted cache: consulted before checks run, sent the records this run signs and told of audit mismatches. */
   readonly hosted?: HostedOptions;
 }
 
@@ -97,6 +98,7 @@ export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
   const preflight = options.skipAttested !== undefined || options.hosted !== undefined ? await preflightChecks(resolved, options) : undefined;
   const signed: Array<GateAttestationV3> = [];
   const mismatches: Array<string> = [];
+  const reports: Array<AuditMismatchReport> = [];
 
   const runCtx: CheckRunContext = {
     cwd,
@@ -153,6 +155,17 @@ export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
       }
       if (missed?.prior !== undefined && result.verdict !== "pass") {
         mismatches.push(req.check_id);
+        // A record with a prior was matched on this address, so the check has one.
+        const address = preflight!.addresses.get(req.check_id)!;
+        reports.push({
+          schema: "gate-audit-mismatch@1",
+          check_id: req.check_id,
+          pack: req.pack,
+          subject_sha: address.subject_sha,
+          inputs_sha: address.inputs_sha,
+          env_digest: address.env_digest,
+          prior_attestation_sha: missed.prior.attestation_sha,
+        });
         const detail = `attestation_audit_mismatch: record ${missed.prior.attestation_sha} says pass at ${missed.prior.subject_sha}`;
         result = { verdict: "fail", evidence: { ...result.evidence, summary: `${detail}\n${result.evidence.summary}` } };
       }
@@ -194,5 +207,7 @@ export async function runGates(options: GatesRunOptions): Promise<GatesRun> {
     attestations,
   });
   const uploads = options.hosted !== undefined && signed.length > 0 ? await uploadAttestations(options.hosted, signed) : [];
-  return { bundle, signed, mismatches, warnings: [...(preflight?.warnings ?? []), ...uploads] };
+  // Signed or not: a signed upload can be refused, or find no stored pass to disagree with.
+  const unreported = options.hosted !== undefined && reports.length > 0 ? await reportAuditMismatches(options.hosted, reports) : [];
+  return { bundle, signed, mismatches, warnings: [...(preflight?.warnings ?? []), ...uploads, ...unreported] };
 }

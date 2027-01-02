@@ -23023,6 +23023,22 @@ async function uploadAttestations(hosted, records) {
   }
   return failures;
 }
+async function reportAuditMismatches(hosted, reports) {
+  const url = endpointOrThrow(hosted.apiUrl, "");
+  const failures = [];
+  for (const report of reports) {
+    const reply = await exchangeJson({
+      url,
+      token: hosted.token,
+      body: JSON.stringify(report),
+      timeoutMs: hosted.timeoutMs ?? TIMEOUT_MS,
+      maxBytes: SMALL_REPLY_MAX_BYTES
+    });
+    if (!reply.ok)
+      failures.push(`attestation_upload_failed: audit mismatch of ${report.check_id} not reported (${reply.detail})`);
+  }
+  return failures;
+}
 async function fetchJwks(url, timeoutMs = TIMEOUT_MS) {
   let parsed;
   try {
@@ -25017,6 +25033,7 @@ async function runGates(options) {
   const preflight = options.skipAttested !== undefined || options.hosted !== undefined ? await preflightChecks(resolved, options) : undefined;
   const signed = [];
   const mismatches = [];
+  const reports = [];
   const runCtx = {
     cwd,
     subjectSha: gitCtx.subjectSha,
@@ -25070,6 +25087,16 @@ async function runGates(options) {
       }
       if (missed?.prior !== undefined && result.verdict !== "pass") {
         mismatches.push(req.check_id);
+        const address = preflight.addresses.get(req.check_id);
+        reports.push({
+          schema: "gate-audit-mismatch@1",
+          check_id: req.check_id,
+          pack: req.pack,
+          subject_sha: address.subject_sha,
+          inputs_sha: address.inputs_sha,
+          env_digest: address.env_digest,
+          prior_attestation_sha: missed.prior.attestation_sha
+        });
         const detail = `attestation_audit_mismatch: record ${missed.prior.attestation_sha} says pass at ${missed.prior.subject_sha}`;
         result = { verdict: "fail", evidence: { ...result.evidence, summary: `${detail}
 ${result.evidence.summary}` } };
@@ -25108,7 +25135,8 @@ ${result.evidence.summary}` } };
     attestations
   });
   const uploads = options.hosted !== undefined && signed.length > 0 ? await uploadAttestations(options.hosted, signed) : [];
-  return { bundle, signed, mismatches, warnings: [...preflight?.warnings ?? [], ...uploads] };
+  const unreported = options.hosted !== undefined && reports.length > 0 ? await reportAuditMismatches(options.hosted, reports) : [];
+  return { bundle, signed, mismatches, warnings: [...preflight?.warnings ?? [], ...uploads, ...unreported] };
 }
 
 // src/cli/args-flags.ts
