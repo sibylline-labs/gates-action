@@ -6,7 +6,7 @@
 import { HeraHttp } from "@sibylline-labs/hera/http";
 import * as Effect from "effect/Effect";
 import { buildAttestationBundleV3, type GateAttestationV3 } from "../core/attestation-v3";
-import { hostedEndpoint, HOSTED_TARGETS_MAX, parseLookupReply, type HostedResult, type HostedTarget } from "../core/attestation-hosted";
+import { hostedEndpoint, HOSTED_TARGETS_MAX, parseLookupReply, type AuditMismatchReport, type HostedResult, type HostedTarget } from "../core/attestation-hosted";
 import { GatesError } from "../core/errors";
 
 export interface HostedOptions {
@@ -140,6 +140,23 @@ export async function uploadAttestations(hosted: HostedOptions, records: Readonl
       maxBytes: SMALL_REPLY_MAX_BYTES,
     });
     if (!reply.ok) failures.push(`attestation_upload_failed: ${chunk.length} record(s) not stored (${reply.detail})`);
+  }
+  return failures;
+}
+
+/** Tells the server about audit mismatches. Like an upload, a refusal never fails a run. */
+export async function reportAuditMismatches(hosted: HostedOptions, reports: ReadonlyArray<AuditMismatchReport>): Promise<ReadonlyArray<string>> {
+  const url = endpointOrThrow(hosted.apiUrl, "");
+  const failures: Array<string> = [];
+  for (const report of reports) {
+    const reply = await exchangeJson({
+      url,
+      token: hosted.token,
+      body: JSON.stringify(report),
+      timeoutMs: hosted.timeoutMs ?? TIMEOUT_MS,
+      maxBytes: SMALL_REPLY_MAX_BYTES,
+    });
+    if (!reply.ok) failures.push(`attestation_upload_failed: audit mismatch of ${report.check_id} not reported (${reply.detail})`);
   }
   return failures;
 }

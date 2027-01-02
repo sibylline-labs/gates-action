@@ -203,6 +203,7 @@ The coin is `HMAC-SHA256(seed, check_id, inputs_sha, subject_sha)`, with a seed 
 `--api-url` with `--token` (or `--token-env`) adds a source of records; it adds no way to trust one.
 
 - After the inputs of each skippable check are hashed, one `POST /v1/gates/attestations/lookup` per 100 checks asks for them. A hit's record joins the local ones and passes the same verification, revocation list, age and audit sample. A `verdict_not_pass` answer runs the check whatever else is held.
+- An audit mismatch is sent to `POST /v1/gates/attestations` as `gate-audit-mismatch@1`: the check, pack, commit, inputs and environment digests and the prior record's digest. It is unsigned, stores nothing and skips nothing.
 - The bearer goes only to `--api-url` (`https`, or loopback `http`); a redirect is refused and no environment variable is read unless `--token-env` names it.
 - A record names no repository, so a Mandate-signed record from the cache counts only when the trust file's `mandate.repository` equals `GITHUB_REPOSITORY`, or the `origin` remote outside Actions.
 - `attestation_trust` `issuer` may give `jwks_url` instead of `jwks`. It is read once per run, without the bearer, and only when the cache is configured; an offline run makes no request and trusts no issuer named that way.

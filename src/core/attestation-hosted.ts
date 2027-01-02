@@ -16,6 +16,20 @@ export interface HostedTarget {
   readonly max_age_seconds?: number;
 }
 
+/**
+ * A re-run that did not pass although a signed record says it did. It rides the upload route, is
+ * unsigned, and is a notice only: the server stores nothing and no lookup ever answers from it.
+ */
+export interface AuditMismatchReport {
+  readonly schema: "gate-audit-mismatch@1";
+  readonly check_id: string;
+  readonly pack: string;
+  readonly subject_sha: string;
+  readonly inputs_sha: string;
+  readonly env_digest: string;
+  readonly prior_attestation_sha: string;
+}
+
 export type HostedResult =
   | { readonly status: "hit"; readonly attestation: unknown }
   | { readonly status: "miss"; readonly reason: string };

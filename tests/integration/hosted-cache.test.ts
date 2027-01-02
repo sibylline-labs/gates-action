@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runCli } from "../../src/cli/main";
 import type { GateAttestationV3 } from "../../src/core/attestation-v3";
@@ -19,8 +19,10 @@ interface Target {
 /** The `gates-attestations/v1` upload and lookup, over loopback. */
 class FakeHosted {
   readonly records: Array<GateAttestationV3> = [];
+  readonly reports: Array<Record<string, unknown>> = [];
   readonly requests: Array<{ path: string; authorization: string | null; targets: number }> = [];
   revoked = false;
+  refuseReports = false;
   fault: { readonly status: number; readonly code: string } | "hang" | "usage_capped" | "redirect" | undefined;
   jwks: unknown;
   private readonly server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => this.handle(request) });
@@ -40,6 +42,11 @@ class FakeHosted {
     if (this.fault === "hang") return new Promise<Response>(() => {});
     if (this.fault === "redirect") return Response.redirect(`${this.url}/elsewhere`, 307);
     if (typeof this.fault === "object") return Response.json({ code: this.fault.code }, { status: this.fault.status });
+    if (path === "/v1/gates/attestations" && (body as { schema?: string }).schema === "gate-audit-mismatch@1") {
+      if (this.refuseReports) return Response.json({ code: "invalid_request" }, { status: 400 });
+      this.reports.push(body as Record<string, unknown>);
+      return Response.json({ contract: "gates-attestations/v1", accepted: 0, duplicates: 0 });
+    }
     if (path === "/v1/gates/attestations") {
       this.records.push(...body.attestations!);
       return Response.json({ contract: "gates-attestations/v1", accepted: body.attestations!.length, duplicates: 0 }, { status: 201 });
@@ -206,6 +213,27 @@ describe("hosted attestation cache", () => {
     expect(result.code).toBe(0);
     expect(result.err).toContain("attestation_upload_failed");
     expect(result.err).toContain("attestation_signer_untrusted");
+  });
+
+  // admits: integration: a PR job signs nothing, so this report is the only way the server hears of a mismatch.
+  test("an unsigned audit that fails is reported, and a refused report only warns", async () => {
+    write(fx.repo, "gates.yaml", readFileSync(join(fx.repo, "gates.yaml"), "utf8").replace("min_tier: tier-c", "min_tier: tier-c, sample_rerun_rate: 1"));
+    git(fx.repo, "commit", "-q", "-am", "audit");
+    await upload();
+    const flaky = join(root, "bin");
+    write(flaky, "node", `#!/bin/sh\n[ "$1" = "--version" ] && exec "${Bun.which("node")}" --version\nexit 1\n`);
+    chmodSync(join(flaky, "node"), 0o755);
+    const audit = () => cli(["eval", ...BASE, ...cache()], { PATH: `${flaky}:${process.env.PATH}` });
+
+    expect((await audit()).code).toBe(1);
+    expect(hosted.reports).toEqual([
+      expect.objectContaining({ check_id: "unit/app", pack: "fixture@1", prior_attestation_sha: hosted.records[0]!.attestation_sha, inputs_sha: hosted.records[0]!.inputs_sha }),
+    ]);
+
+    hosted.refuseReports = true;
+    const refused = await audit();
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("audit mismatch of unit/app not reported (HTTP 400");
   });
 
   // admits: integration: a key set named by URL is read once, without the bearer, and only for the cache.
